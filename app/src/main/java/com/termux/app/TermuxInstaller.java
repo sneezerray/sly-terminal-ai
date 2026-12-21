@@ -25,9 +25,12 @@ import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -209,6 +212,9 @@ public final class TermuxInstaller {
                         }
                     }
 
+                    // Rewrite Termux's hardcoded package path before any script or symlink runs.
+                    patchBootstrapScriptPaths();
+
                     // Explicitly set executable bits before anything under $PREFIX is executed.
                     ensureBootstrapExecutablePermissions();
 
@@ -238,6 +244,7 @@ public final class TermuxInstaller {
 
                     // Symlink targets now resolve; verify and fix $PREFIX/lib before bash runs.
                     ensureInstalledLibraryPermissions();
+                    verifyPatchedBootstrapScripts();
 
                     Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 
@@ -260,6 +267,104 @@ public final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    private static final String HARDCODED_TERMUX_DATA_PATH = "/data/data/com.termux";
+    private static final String SLY_DATA_PATH = "/data/data/com.sneezerray.sly";
+
+    /** Rewrite /data/data/com.termux in extracted text scripts before anything is executed. */
+    private static void patchBootstrapScriptPaths() {
+        int patched = 0;
+        int scanned = 0;
+        String[] dirs = {"bin", "etc", "libexec", "share"};
+        for (String dir : dirs) {
+            int[] counts = patchTermuxPathTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, dir));
+            patched += counts[0];
+            scanned += counts[1];
+        }
+        Logger.logInfo(LOG_TAG, "Rewrote hardcoded com.termux paths in " + patched +
+            " bootstrap text files (scanned " + scanned + ").");
+    }
+
+    private static int[] patchTermuxPathTree(File dir) {
+        int patched = 0;
+        int scanned = 0;
+        if (dir == null || !dir.isDirectory()) return new int[]{patched, scanned};
+        File[] entries = dir.listFiles();
+        if (entries == null) return new int[]{patched, scanned};
+        for (File file : entries) {
+            if (file.isDirectory()) {
+                int[] nested = patchTermuxPathTree(file);
+                patched += nested[0];
+                scanned += nested[1];
+            } else if (isPatchableTextFile(file)) {
+                scanned++;
+                if (replaceTermuxPathInFile(file)) patched++;
+            }
+        }
+        return new int[]{patched, scanned};
+    }
+
+    /** Skip ELF binaries and any other files containing NUL bytes. */
+    private static boolean isPatchableTextFile(File file) {
+        if (file == null || !file.isFile() || file.length() > 2000000L) return false;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] head = new byte[512];
+            int count = in.read(head);
+            if (count <= 0) return false;
+            if (count >= 4 && head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F') return false;
+            for (int i = 0; i < count; i++) if (head[i] == 0) return false;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean replaceTermuxPathInFile(File file) {
+        try {
+            String original = readTextFile(file);
+            if (!original.contains(HARDCODED_TERMUX_DATA_PATH)) return false;
+            String patched = original.replace(HARDCODED_TERMUX_DATA_PATH, SLY_DATA_PATH);
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(patched.getBytes(StandardCharsets.UTF_8));
+            }
+            return true;
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, "Failed to rewrite paths in " + file.getAbsolutePath() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static String readTextFile(File file) throws Exception {
+        try (FileInputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toString("UTF-8");
+        }
+    }
+
+    /** Fail fast if a known bootstrap script still points at the upstream Termux data path. */
+    private static void verifyPatchedBootstrapScripts() {
+        String[] known = {"bin/pkg", "bin/apt", "etc/apt/sources.list"};
+        for (String relative : known) {
+            File file = new File(TERMUX_PREFIX_DIR_PATH, relative);
+            if (file.exists() && isPatchableTextFile(file) && containsHardcodedPath(file))
+                throw new RuntimeException("Bootstrap script still points at " + HARDCODED_TERMUX_DATA_PATH + ": " + relative);
+        }
+        File bin = new File(TERMUX_PREFIX_DIR_PATH, "bin");
+        File[] scripts = bin.listFiles((dir, name) -> name.startsWith("termux-"));
+        if (scripts != null) {
+            for (File file : scripts) {
+                if (file.isFile() && isPatchableTextFile(file) && containsHardcodedPath(file))
+                    throw new RuntimeException("Bootstrap script still points at " + HARDCODED_TERMUX_DATA_PATH + ": " + file.getName());
+            }
+        }
+    }
+
+    private static boolean containsHardcodedPath(File file) {
+        try { return readTextFile(file).contains(HARDCODED_TERMUX_DATA_PATH); }
+        catch (Exception e) { return false; }
     }
 
     /** Recursively chmod $PREFIX/bin, $PREFIX/libexec and $PREFIX/lib/*.so* after extraction. */
