@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.pm.ServiceInfo;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.net.wifi.WifiManager;
@@ -17,6 +18,7 @@ import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.ServiceCompat;
 
 import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
@@ -203,7 +205,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Make service run in foreground mode. */
     private void runStartForeground() {
         setupNotificationChannel();
-        startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+        int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+        ServiceCompat.startForeground(this, TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification(), type);
     }
 
     /** Make service leave foreground mode. */
