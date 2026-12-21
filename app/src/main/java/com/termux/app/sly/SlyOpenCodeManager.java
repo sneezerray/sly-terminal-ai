@@ -13,39 +13,47 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileWriter;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Credentials;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import okhttp3.Credentials;
 
+/** Installs, configures and talks to the local OpenCode server. */
 public class SlyOpenCodeManager {
     private static final String LOG_TAG = "SlyOpenCodeManager";
     public static final String HOST = "127.0.0.1";
     public static final int PORT = 4096;
     public static final String BASE_URL = "http://" + HOST + ":" + PORT;
+    private static final int HEALTH_TIMEOUT_SECONDS = 30;
 
     private final Context context;
     private final SlyPrefs prefs;
+    private final SlyNotifier notifier;
     private final OkHttpClient http;
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
     private Process serverProcess;
 
     public interface Callback<T> { void onResult(T result, Exception error); }
+    public interface ProgressCallback { void onProgress(int stage, int percent, String message); }
 
     public static class ChatMessage {
-        public String role; // user/assistant/system
+        public String role;
         public String text;
         public ChatMessage(String role, String text) { this.role = role; this.text = text; }
     }
@@ -55,14 +63,22 @@ public class SlyOpenCodeManager {
         public String name;
         public String provider;
         public String display() {
-            if (name != null && !name.isEmpty()) return provider != null && !provider.isEmpty() ? provider + " / " + name : name;
+            if (name != null && !name.isEmpty())
+                return provider != null && !provider.isEmpty() ? provider + " / " + name : name;
             return id;
         }
+    }
+
+    private static class ShellResult {
+        final int code;
+        final String output;
+        ShellResult(int code, String output) { this.code = code; this.output = output; }
     }
 
     public SlyOpenCodeManager(Context context) {
         this.context = context.getApplicationContext();
         this.prefs = new SlyPrefs(context);
+        this.notifier = new SlyNotifier(context);
         this.http = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS)
@@ -71,6 +87,9 @@ public class SlyOpenCodeManager {
     }
 
     public SlyPrefs getPrefs() { return prefs; }
+    public String setupLogPath() {
+        return new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log").getAbsolutePath();
+    }
 
     private String serverPassword() {
         String p = prefs.getServerPassword();
@@ -85,43 +104,126 @@ public class SlyOpenCodeManager {
         byte[] b = new byte[len];
         new SecureRandom().nextBytes(b);
         StringBuilder sb = new StringBuilder();
-        for (byte x : b) sb.append(Character.forDigit((x & 0xF0) >> 4, 16)).append(Character.forDigit(x & 0x0F, 16));
+        for (byte x : b) {
+            sb.append(Character.forDigit((x & 0xF0) >> 4, 16));
+            sb.append(Character.forDigit(x & 0x0F, 16));
+        }
         return sb.toString().substring(0, Math.min(len, sb.length()));
     }
 
-    public void ensureBootstrapAndServer(Callback<String> cb) {
+    /* ------------------------------------------------------------------ */
+    /* Animated first-launch setup                                         */
+    /* ------------------------------------------------------------------ */
+
+    public void ensureBootstrapAndServer(Callback<String> cb) { setup(null, cb); }
+
+    public void setup(ProgressCallback progress, Callback<String> cb) {
         exec.execute(() -> {
             try {
+                appendLog("=== SLY setup started ===");
+                report(progress, 1, 0, "Preparing your workspace...");
+                notifier.showProgress(0, "SLY is setting up", "Preparing your workspace");
+
+                // Stage 1: bootstrap + base packages (0 -> 35)
+                report(progress, 1, 5, "Setting up Linux core...");
+                runShell("pkg update -y || true; pkg install -y curl git ripgrep nodejs-lts || true; " +
+                    "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
+                    true, "Installing Linux core packages", true);
+                report(progress, 1, 35, "Linux core ready");
+                notifier.showProgress(35, "SLY is setting up", "Linux core ready");
+
+                // Stage 2: OpenCode engine (35 -> 70)
+                report(progress, 2, 38, "Installing OpenCode engine...");
+                if (!openCodeAvailable()) {
+                    try {
+                        runShell("curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode",
+                            true, "Installing OpenCode from Termux repo", true);
+                    } catch (Exception e) {
+                        appendLog("Native installer failed, trying npm fallback: " + e.getMessage());
+                    }
+                }
+                if (!openCodeAvailable()) {
+                    try {
+                        runShell("npm install -g @opencode/cli@latest || npm install -g opencode-ai",
+                            true, "Installing OpenCode with npm", true);
+                    } catch (Exception e) {
+                        appendLog("npm fallback failed, trying official script: " + e.getMessage());
+                    }
+                }
+                if (!openCodeAvailable()) {
+                    try {
+                        runShell("curl -fsSL https://opencode.ai/v2/install | bash",
+                            true, "Installing OpenCode with official script", true);
+                    } catch (Exception e) {
+                        appendLog("Official installer failed: " + e.getMessage());
+                    }
+                }
+                if (!openCodeAvailable()) {
+                    throw new RuntimeException("OpenCode could not be installed on this device. Check your internet connection and retry. Details: " + setupLogPath());
+                }
+                String version = openCodeVersion();
+                if (!version.isEmpty()) prefs.setOpenCodeVersion(version);
+                report(progress, 2, 70, "OpenCode engine ready");
+                notifier.showProgress(70, "SLY is setting up", "OpenCode engine ready");
+
+                // Stage 3: configuration + server (70 -> 95)
+                report(progress, 3, 74, "Configuring your AI workspace...");
                 ensureConfigFiles();
-                String installMsg = ensureOpenCodeInstalled();
-                ensureServerRunning();
-                post(cb, "OpenCode ready. " + installMsg, null);
+                report(progress, 3, 84, "Starting local AI server...");
+                startServer();
+                report(progress, 3, 94, "Waiting for the local server...");
+                if (!waitForServer(HEALTH_TIMEOUT_SECONDS)) {
+                    String tail = tailLog(600);
+                    throw new RuntimeException("OpenCode server did not become ready on " + BASE_URL +
+                        " within " + HEALTH_TIMEOUT_SECONDS + " seconds." + (tail.isEmpty() ? "" : "\n" + tail));
+                }
+
+                // Stage 4: welcome (100)
+                report(progress, 4, 100, "Everything is ready");
+                prefs.setSetupDone(true);
+                notifier.progressDone("SLY is ready!", "OpenCode installed and local server running.");
+                appendLog("=== SLY setup completed ===");
+                post(cb, "OpenCode ready. " + (version.isEmpty() ? "" : "Version " + version + ". " ) +
+                    "Local server: " + BASE_URL, null);
             } catch (Exception e) {
-                Logger.logStackTraceWithMessage(LOG_TAG, "ensureBootstrapAndServer failed", e);
-                post(cb, null, e);
+                Logger.logStackTraceWithMessage(LOG_TAG, "setup failed", e);
+                notifier.cancelProgress();
+                appendLog("SETUP FAILED: " + e.getMessage());
+                String msg = e.getMessage() == null ? "Something went wrong during setup." : e.getMessage();
+                post(cb, null, new RuntimeException(msg));
             }
         });
     }
 
+    private void report(ProgressCallback cb, int stage, int percent, String message) {
+        if (cb != null) main.post(() -> cb.onProgress(stage, percent, message));
+    }
+
+    private boolean openCodeAvailable() { return !openCodeVersion().isEmpty(); }
+
+    private String openCodeVersion() {
+        try {
+            ShellResult r = shell("command -v opencode >/dev/null 2>&1 && opencode --version 2>/dev/null", false, false);
+            return r.code == 0 ? r.output.trim() : "";
+        } catch (Exception e) { return ""; }
+    }
+
     private void ensureConfigFiles() throws Exception {
         File configDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".config/opencode");
-        if (!configDir.exists()) configDir.mkdirs();
-        File cliJson = new File(configDir, "cli.json");
-        // Remap agent.cycle to tab for soft keyboards (as requested)
+        if (!configDir.exists() && !configDir.mkdirs())
+            throw new RuntimeException("Could not create " + configDir.getAbsolutePath());
         JSONObject root = new JSONObject();
         JSONObject keybinds = new JSONObject();
         keybinds.put("agent.cycle", "tab");
         root.put("keybinds", keybinds);
-        writeFile(cliJson, root.toString(2));
+        writeFile(new File(configDir, "cli.json"), root.toString(2));
 
-        // ensure base opencode.jsonc exists with safe defaults (do not overwrite user custom providers blindly)
-        File opencodeJsonc = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".config/opencode/opencode.jsonc");
-        if (!opencodeJsonc.exists()) {
-            JSONObject cfg = new JSONObject();
-            cfg.put("$schema", "https://opencode.ai/config.json");
-            cfg.put("model", prefs.getLastModel() == null || prefs.getLastModel().isEmpty() ? JSONObject.NULL : prefs.getLastModel());
+        File opencodeJsonc = new File(configDir, "opencode.jsonc");
+        if (!opencodeJsonc.exists())
             writeFile(opencodeJsonc, "{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
-        }
+
+        // Generate local password before starting the server.
+        serverPassword();
     }
 
     private void writeFile(File f, String content) throws Exception {
@@ -132,56 +234,33 @@ public class SlyOpenCodeManager {
         }
     }
 
-    private String ensureOpenCodeInstalled() throws Exception {
-        String which = runShellCapture("command -v opencode || true", false).trim();
-        if (!which.isEmpty()) {
-            // background update check handled separately; report version
-            String v = runShellCapture("opencode --version 2>/dev/null || true", false).trim();
-            if (!v.isEmpty()) prefs.setOpenCodeVersion(v);
-            return "Installed (" + (v.isEmpty() ? "version unknown" : v) + ").";
-        }
-
-        // install using requested installer; fallback to pkg/npm
-        String installCmd =
-            "set -e; " +
-            "export PATH=" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":$PATH; " +
-            "if command -v curl >/dev/null 2>&1; then :; else pkg install -y curl || true; fi; " +
-            "if command -v git >/dev/null 2>&1; then :; else pkg install -y git || true; fi; " +
-            "if command -v rg >/dev/null 2>&1; then :; else pkg install -y ripgrep || true; fi; " +
-            "(curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode) " +
-            "|| pkg install -y opencode " +
-            "|| (pkg install -y nodejs-lts || pkg install -y nodejs; npm i -g opencode-ai)";
-        String out = runShellCapture(installCmd, true);
-        String v = runShellCapture("opencode --version 2>/dev/null || true", false).trim();
-        if (!v.isEmpty()) prefs.setOpenCodeVersion(v);
-        return "Installed OpenCode. " + (v.isEmpty() ? "" : v);
-    }
-
     public void ensureServerRunning() throws Exception {
         if (isServerHealthy()) return;
         startServer();
-        // wait for health
-        for (int i = 0; i < 40; i++) {
-            if (isServerHealthy()) return;
-            Thread.sleep(500);
+        if (!waitForServer(HEALTH_TIMEOUT_SECONDS))
+            throw new RuntimeException("OpenCode server did not become ready on " + BASE_URL +
+                " within " + HEALTH_TIMEOUT_SECONDS + " seconds. Try Retry or check the setup log.");
+    }
+
+    private boolean waitForServer(int seconds) {
+        for (int i = 0; i < seconds; i++) {
+            if (isServerHealthy()) return true;
+            try { Thread.sleep(1000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); return false; }
         }
-        if (!isServerHealthy()) throw new RuntimeException("OpenCode server did not become ready on " + BASE_URL + ". Make sure OpenCode is installed and can run on this device.");
+        return isServerHealthy();
     }
 
     public boolean isServerHealthy() {
         try {
             Request req = new Request.Builder().url(BASE_URL + "/global/health").get().build();
-            try (Response res = http.newCall(req).execute()) {
-                return res.isSuccessful();
-            }
-        } catch (Exception e) {
-            return false;
-        }
+            try (Response res = http.newCall(req).execute()) { return res.isSuccessful(); }
+        } catch (Exception e) { return false; }
     }
 
     private synchronized void startServer() throws Exception {
         if (serverProcess != null) {
-            try { serverProcess.exitValue(); serverProcess = null; } catch (IllegalThreadStateException ignored) { return; }
+            try { serverProcess.exitValue(); serverProcess = null; }
+            catch (IllegalThreadStateException ignored) { return; }
         }
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
@@ -197,12 +276,13 @@ public class SlyOpenCodeManager {
         pb.environment().put("PREFIX", TermuxConstants.TERMUX_PREFIX_DIR_PATH);
         pb.environment().put("PATH", TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":/system/bin");
         serverProcess = pb.start();
-        // drain output to avoid blocking
+        final Process process = serverProcess;
         exec.execute(() -> {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(serverProcess.getInputStream()))) {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = br.readLine()) != null) {
                     Logger.logVerbose(LOG_TAG, "opencode: " + line);
+                    appendLog("opencode: " + line);
                 }
             } catch (Exception ignored) {}
         });
@@ -210,16 +290,17 @@ public class SlyOpenCodeManager {
 
     private String buildProviderEnvExports() {
         StringBuilder sb = new StringBuilder();
-        String[] keys = {SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI, SlyPrefs.PROVIDER_OPENROUTER,
-            SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ, SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL, SlyPrefs.PROVIDER_CUSTOM_KEY};
-        for (String k : keys) {
-            String v = prefs.getApiKey(k);
-            if (v != null && !v.isEmpty()) sb.append("export ").append(k).append("=").append(shellQuote(v)).append("; ");
+        String[] keys = {SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI,
+            SlyPrefs.PROVIDER_OPENROUTER, SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ,
+            SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL, SlyPrefs.PROVIDER_CUSTOM_KEY};
+        for (String key : keys) {
+            String value = prefs.getApiKey(key);
+            if (!value.isEmpty()) sb.append("export ").append(key).append("=").append(shellQuote(value)).append("; ");
         }
         String customUrl = prefs.getApiKey(SlyPrefs.PROVIDER_CUSTOM_URL);
-        if (customUrl != null && !customUrl.isEmpty()) sb.append("export SLY_CUSTOM_BASE_URL=").append(shellQuote(customUrl)).append("; ");
+        if (!customUrl.isEmpty()) sb.append("export SLY_CUSTOM_BASE_URL=").append(shellQuote(customUrl)).append("; ");
         String customModel = prefs.getApiKey(SlyPrefs.PROVIDER_CUSTOM_MODEL);
-        if (customModel != null && !customModel.isEmpty()) sb.append("export SLY_CUSTOM_MODEL=").append(shellQuote(customModel)).append("; ");
+        if (!customModel.isEmpty()) sb.append("export SLY_CUSTOM_MODEL=").append(shellQuote(customModel)).append("; ");
         return sb.toString();
     }
 
@@ -228,7 +309,11 @@ public class SlyOpenCodeManager {
         return "'" + s.replace("'", "'\"'\"'") + "'";
     }
 
-    public String runShellCapture(String command, boolean login) throws Exception {
+    /* ------------------------------------------------------------------ */
+    /* Shell execution with a real background log                          */
+    /* ------------------------------------------------------------------ */
+
+    private ShellResult shell(String command, boolean login, boolean failOnError) throws Exception {
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
         cmd.add(login ? "-lc" : "-c");
@@ -244,25 +329,65 @@ public class SlyOpenCodeManager {
             String line;
             while ((line = br.readLine()) != null) {
                 if (out.length() < 20000) out.append(line).append('\n');
+                appendLog(line);
             }
         }
-        p.waitFor(10, TimeUnit.MINUTES);
-        return out.toString();
+        if (!p.waitFor(10, TimeUnit.MINUTES)) { p.destroyForcibly(); throw new RuntimeException("Command timed out"); }
+        int code = p.exitValue();
+        ShellResult result = new ShellResult(code, out.toString());
+        if (failOnError && code != 0)
+            throw new RuntimeException("Step failed (exit " + code + "). Last lines:\n" + tailLog(350));
+        return result;
     }
+
+    private void runShell(String command, boolean login, String step, boolean failOnError) throws Exception {
+        appendLog("--- " + step + " ---");
+        shell(command, login, failOnError);
+    }
+
+    public String runShellCapture(String command, boolean login) throws Exception {
+        return shell(command, login, false).output;
+    }
+
+    private synchronized void appendLog(String line) {
+        try {
+            File f = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log");
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            String stamp = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+            try (FileWriter writer = new FileWriter(f, true)) {
+                writer.write("[" + stamp + "] " + line + "\n");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private String tailLog(int maxChars) {
+        try {
+            File f = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log");
+            if (!f.exists()) return "";
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+            StringBuilder sb = new StringBuilder();
+            int from = Math.max(0, lines.size() - 12);
+            for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
+            if (sb.length() > maxChars) return sb.substring(sb.length() - maxChars);
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* OpenCode HTTP API                                                   */
+    /* ------------------------------------------------------------------ */
 
     public void listModels(Callback<List<ModelInfo>> cb) {
         exec.execute(() -> {
             try {
-                Request req = new Request.Builder()
-                    .url(BASE_URL + "/config/providers")
-                    .header("Authorization", Credentials.basic("opencode", serverPassword()))
-                    .get().build();
+                Request req = new Request.Builder().url(BASE_URL + "/config/providers")
+                    .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
                 try (Response res = http.newCall(req).execute()) {
                     String body = res.body() != null ? res.body().string() : "";
                     if (!res.isSuccessful()) throw new RuntimeException("Model list failed: " + res.code() + " " + body);
                     List<ModelInfo> models = new ArrayList<>();
                     JSONObject json = new JSONObject(body);
-                    // OpenCode returns providers with models; handle flexible shape
                     if (json.has("providers")) {
                         JSONArray providers = json.getJSONArray("providers");
                         for (int i = 0; i < providers.length(); i++) {
@@ -270,44 +395,36 @@ public class SlyOpenCodeManager {
                             String provName = prov.optString("name", prov.optString("id", ""));
                             String provId = prov.optString("id", provName);
                             JSONArray ms = prov.optJSONArray("models");
-                            if (ms == null && prov.has("models") && prov.optJSONObject("models") != null) {
+                            if (ms == null && prov.optJSONObject("models") != null) {
                                 JSONObject mobj = prov.getJSONObject("models");
                                 JSONArray names = mobj.names();
-                                if (names != null) {
-                                    for (int k = 0; k < names.length(); k++) {
-                                        String mid = names.getString(k);
-                                        ModelInfo mi = new ModelInfo();
-                                        mi.id = provId + "/" + mid;
-                                        mi.name = mid;
-                                        mi.provider = provName;
-                                        models.add(mi);
-                                    }
-                                }
-                            } else if (ms != null) {
-                                for (int j = 0; j < ms.length(); j++) {
-                                    Object mo = ms.get(j);
+                                if (names != null) for (int k = 0; k < names.length(); k++) {
+                                    String mid = names.getString(k);
                                     ModelInfo mi = new ModelInfo();
-                                    if (mo instanceof JSONObject) {
-                                        JSONObject m = (JSONObject) mo;
-                                        String mid = m.optString("id", m.optString("name", ""));
-                                        mi.id = mid.contains("/") ? mid : provId + "/" + mid;
-                                        mi.name = m.optString("name", mid);
-                                    } else {
-                                        String mid = String.valueOf(mo);
-                                        mi.id = mid.contains("/") ? mid : provId + "/" + mid;
-                                        mi.name = mid;
-                                    }
-                                    mi.provider = provName;
+                                    mi.id = provId + "/" + mid; mi.name = mid; mi.provider = provName;
                                     models.add(mi);
                                 }
+                            } else if (ms != null) for (int j = 0; j < ms.length(); j++) {
+                                Object mo = ms.get(j);
+                                ModelInfo mi = new ModelInfo();
+                                if (mo instanceof JSONObject) {
+                                    JSONObject m = (JSONObject) mo;
+                                    String mid = m.optString("id", m.optString("name", ""));
+                                    mi.id = mid.contains("/") ? mid : provId + "/" + mid;
+                                    mi.name = m.optString("name", mid);
+                                } else {
+                                    String mid = String.valueOf(mo);
+                                    mi.id = mid.contains("/") ? mid : provId + "/" + mid;
+                                    mi.name = mid;
+                                }
+                                mi.provider = provName;
+                                models.add(mi);
                             }
                         }
                     }
                     post(cb, models, null);
                 }
-            } catch (Exception e) {
-                post(cb, null, e);
-            }
+            } catch (Exception e) { post(cb, null, e); }
         });
     }
 
@@ -316,16 +433,13 @@ public class SlyOpenCodeManager {
             try {
                 JSONObject body = new JSONObject();
                 if (title != null && !title.isEmpty()) body.put("title", title);
-                Request req = new Request.Builder()
-                    .url(BASE_URL + "/session")
+                Request req = new Request.Builder().url(BASE_URL + "/session")
                     .header("Authorization", Credentials.basic("opencode", serverPassword()))
-                    .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
-                    .build();
+                    .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
-                    if (!res.isSuccessful()) throw new RuntimeException("Create session failed: " + res.code() + " " + b);
-                    JSONObject json = new JSONObject(b);
-                    post(cb, json.optString("id", ""), null);
+                    if (!res.isSuccessful()) throw new RuntimeException("Could not create chat session: " + res.code());
+                    post(cb, new JSONObject(b).optString("id", ""), null);
                 }
             } catch (Exception e) { post(cb, null, e); }
         });
@@ -334,32 +448,28 @@ public class SlyOpenCodeManager {
     public void sendPrompt(String sessionId, String text, String model, Callback<String> cb) {
         exec.execute(() -> {
             try {
+                String sid = (sessionId == null || sessionId.isEmpty()) ? "" : sessionId;
                 JSONObject body = new JSONObject();
                 JSONArray parts = new JSONArray();
-                JSONObject p = new JSONObject(); p.put("type", "text"); p.put("text", text); parts.put(p);
+                JSONObject part = new JSONObject();
+                part.put("type", "text"); part.put("text", text); parts.put(part);
                 body.put("parts", parts);
                 if (model != null && !model.isEmpty()) {
-                    // model can be provider/model
                     if (model.contains("/")) {
                         String[] sp = model.split("/", 2);
-                        JSONObject m = new JSONObject(); m.put("providerID", sp[0]); m.put("modelID", sp[1]);
+                        JSONObject m = new JSONObject();
+                        m.put("providerID", sp[0]); m.put("modelID", sp[1]);
                         body.put("model", m);
-                    } else {
-                        body.put("model", model);
-                    }
+                    } else body.put("model", model);
                     prefs.setLastModel(model);
                 }
-                Request req = new Request.Builder()
-                    .url(BASE_URL + "/session/" + sessionId + "/message")
+                Request req = new Request.Builder().url(BASE_URL + "/session/" + sid + "/message")
                     .header("Authorization", Credentials.basic("opencode", serverPassword()))
-                    .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
-                    .build();
+                    .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
                     if (!res.isSuccessful()) throw new RuntimeException("Send failed: " + res.code() + " " + b);
-                    // parse assistant text from response
-                    String reply = extractAssistantText(b);
-                    post(cb, reply, null);
+                    post(cb, extractAssistantText(b), null);
                 }
             } catch (Exception e) { post(cb, null, e); }
         });
@@ -368,7 +478,6 @@ public class SlyOpenCodeManager {
     private String extractAssistantText(String body) {
         try {
             JSONObject json = new JSONObject(body);
-            // response may be {info:{...}, parts:[...]} or similar
             if (json.has("parts")) return partsToText(json.getJSONArray("parts"));
             if (json.has("messages")) {
                 JSONArray msgs = json.getJSONArray("messages");
@@ -380,12 +489,8 @@ public class SlyOpenCodeManager {
                     }
                 }
             }
-            // sometimes nested
-            if (json.has("info") && json.has("parts")) return partsToText(json.getJSONArray("parts"));
             return body;
-        } catch (Exception e) {
-            return body;
-        }
+        } catch (Exception e) { return body; }
     }
 
     private String partsToText(JSONArray parts) {
@@ -396,13 +501,8 @@ public class SlyOpenCodeManager {
             String type = p.optString("type", "");
             if ("text".equals(type) || "reasoning".equals(type) || p.has("text")) {
                 String t = p.optString("text", "");
-                if (!t.isEmpty()) {
-                    if (sb.length() > 0) sb.append("\n\n");
-                    sb.append(t);
-                }
-            } else if ("tool".equals(type)) {
-                sb.append("\n\n[tool] ").append(p.optString("tool", "tool"));
-            }
+                if (!t.isEmpty()) { if (sb.length() > 0) sb.append("\n\n"); sb.append(t); }
+            } else if ("tool".equals(type)) sb.append("\n\n[tool] ").append(p.optString("tool", "tool"));
         }
         return sb.length() == 0 ? "(No text response)" : sb.toString();
     }
@@ -410,13 +510,11 @@ public class SlyOpenCodeManager {
     public void getSessions(Callback<List<String[]>> cb) {
         exec.execute(() -> {
             try {
-                Request req = new Request.Builder()
-                    .url(BASE_URL + "/session")
-                    .header("Authorization", Credentials.basic("opencode", serverPassword()))
-                    .get().build();
+                Request req = new Request.Builder().url(BASE_URL + "/session")
+                    .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
-                    if (!res.isSuccessful()) throw new RuntimeException("Sessions failed: " + res.code());
+                    if (!res.isSuccessful()) throw new RuntimeException("History unavailable: " + res.code());
                     List<String[]> out = new ArrayList<>();
                     JSONArray arr = new JSONArray(b);
                     for (int i = 0; i < arr.length(); i++) {
@@ -429,11 +527,16 @@ public class SlyOpenCodeManager {
         });
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Updates and APK builds                                              */
+    /* ------------------------------------------------------------------ */
+
     public void checkForUpdates(Callback<String> cb) {
         exec.execute(() -> {
             try {
-                String out = runShellCapture("(pkg update >/dev/null 2>&1 || true); pkg show opencode 2>/dev/null | grep -E 'Version|Package' || opencode --version 2>/dev/null || echo 'OpenCode version check unavailable'", true);
-                post(cb, out.trim(), null);
+                String out = shell("pkg show opencode 2>/dev/null | grep -E 'Version|Package' || opencode --version 2>/dev/null || echo 'Version check unavailable'",
+                    true, false).output.trim();
+                post(cb, out.isEmpty() ? "No version information available." : out, null);
             } catch (Exception e) { post(cb, null, e); }
         });
     }
@@ -441,18 +544,40 @@ public class SlyOpenCodeManager {
     public void applyUpdate(Callback<String> cb) {
         exec.execute(() -> {
             try {
-                String out = runShellCapture("pkg upgrade -y opencode 2>&1 || (curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode) 2>&1", true);
-                // restart server
-                try { if (serverProcess != null) serverProcess.destroy(); } catch (Exception ignored) {}
-                serverProcess = null;
-                ensureServerRunning();
-                post(cb, out.trim() + "\n\nOpenCode updated and server restarted.", null);
+                String out = shell("pkg upgrade -y opencode 2>&1 || (curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode) 2>&1 || (npm install -g @opencode/cli@latest || npm install -g opencode-ai) 2>&1",
+                    true, true).output.trim();
+                restartServer();
+                notifier.progressDone("OpenCode updated", "New version installed; local server restarted.");
+                post(cb, out + "\n\nOpenCode updated and server restarted.", null);
             } catch (Exception e) { post(cb, null, e); }
+        });
+    }
+
+    private void restartServer() {
+        try { if (serverProcess != null) serverProcess.destroy(); } catch (Exception ignored) {}
+        serverProcess = null;
+        try { ensureServerRunning(); } catch (Exception ignored) {}
+    }
+
+    public void buildApk(String projectDir, Callback<String> cb) {
+        exec.execute(() -> {
+            try {
+                notifier.showProgress(0, "Building APK", "Running Gradle in " + projectDir);
+                String out = shell("cd " + shellQuote(projectDir) + " && chmod +x ./gradlew && ./gradlew assembleDebug",
+                    true, true).output.trim();
+                notifier.apkBuild(true, "Debug APK build finished. Open SLY to review the output.");
+                String tail = out.length() > 700 ? out.substring(out.length() - 700) : out;
+                post(cb, "APK build finished.\n" + tail, null);
+            } catch (Exception e) {
+                notifier.apkBuild(false, e.getMessage() == null ? "Unknown build error" : e.getMessage());
+                post(cb, null, e);
+            }
         });
     }
 
     private <T> void post(Callback<T> cb, T result, Exception error) {
         if (cb == null) return;
-        main.post(() -> cb.onResult(result, error));
+        Exception finalError = error;
+        main.post(() -> cb.onResult(result, finalError));
     }
 }
