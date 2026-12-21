@@ -378,6 +378,17 @@ public class SlyOpenCodeManager {
     /* OpenCode HTTP API                                                   */
     /* ------------------------------------------------------------------ */
 
+    /** Start/reuse the local server without re-running the installer. */
+    public void ensureServer(Callback<String> cb) {
+        exec.execute(() -> {
+            try {
+                ensureConfigFiles();
+                ensureServerRunning();
+                post(cb, "Connected!", null);
+            } catch (Exception e) { post(cb, null, e); }
+        });
+    }
+
     public void listModels(Callback<List<ModelInfo>> cb) {
         exec.execute(() -> {
             try {
