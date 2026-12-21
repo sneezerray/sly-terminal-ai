@@ -113,6 +113,7 @@ jobs:
         if: ${{ inputs.target != 'production' }}
         uses: softprops/action-gh-release@v3
         with:
+          overwrite_files: true
           tag_name: v0.1.0-beta
           name: SLY v0.1.0-beta
           prerelease: true
@@ -141,6 +142,7 @@ jobs:
         if: ${{ inputs.target != 'beta' }}
         uses: softprops/action-gh-release@v3
         with:
+          overwrite_files: true
           tag_name: v0.1.0
           name: SLY v0.1.0
           prerelease: false
