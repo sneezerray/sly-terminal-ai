@@ -17,6 +17,8 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.HapticFeedbackConstants;
 import android.view.Gravity;
 import android.view.View;
@@ -97,8 +99,11 @@ public class SlyMainActivity extends AppCompatActivity {
     private View updateBanner;
     private String currentSessionId = null;
     private final List<SlyOpenCodeManager.ModelInfo> models = new ArrayList<>();
+    private final List<SlyOpenCodeManager.ProviderInfo> providers = new ArrayList<>();
     private final List<SlyPrefs.ChatSession> history = new ArrayList<>();
     private String selectedModel = "";
+    private String selectedProviderId = "";
+    private String selectedModelId = "";
     private boolean animatingOnboarding = false;
     private boolean serverCheckStarted = false;
     private boolean startupRestorePending = true;
@@ -123,6 +128,8 @@ public class SlyMainActivity extends AppCompatActivity {
         manager = new SlyOpenCodeManager(this);
         updateChecker = new AppUpdateChecker(this);
         selectedModel = prefs.getLastModel();
+        selectedProviderId = prefs.getSelectedProviderId();
+        selectedModelId = prefs.getSelectedModelId();
 
         drawer = findViewById(R.id.sly_drawer);
         onboarding = findViewById(R.id.sly_onboarding);
@@ -215,6 +222,8 @@ public class SlyMainActivity extends AppCompatActivity {
         super.onResume();
         AppUpdateChecker.setForeground(true);
         selectedModel = prefs.getLastModel();
+        selectedProviderId = prefs.getSelectedProviderId();
+        selectedModelId = prefs.getSelectedModelId();
         updateModelLabel();
         terminalDrawerButton.setVisibility(prefs.isShowTerminal() ? View.VISIBLE : View.GONE);
         if (prefs.isSetupDone()) enterChat();
@@ -507,6 +516,21 @@ public class SlyMainActivity extends AppCompatActivity {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         if (!prefs.isSetupDone()) { toast("Finish setup first."); return; }
+        if (selectedProviderId.isEmpty() || selectedModelId.isEmpty()) {
+            manager.listModels((catalog, err) -> {
+                if (err != null || catalog == null) {
+                    toast("Could not load a model: " + (err == null ? "No catalog returned." : friendly(err)));
+                    return;
+                }
+                applyModelCatalog(catalog);
+                if (selectedProviderId.isEmpty() || selectedModelId.isEmpty()) {
+                    toast("No OpenCode models are available. Connect a provider first.");
+                    return;
+                }
+                sendMessage();
+            });
+            return;
+        }
         if (!attachedName.isEmpty()) { text = "[Attached: " + attachedName + "]\n" + text; attachedName = ""; }
         final String promptText = text;
         input.setText("");
@@ -527,7 +551,7 @@ public class SlyMainActivity extends AppCompatActivity {
             }
             prefs.recordFirstMessage(sessionId, promptText);
             prefs.setLastActiveSessionId(sessionId);
-            manager.sendPrompt(sessionId, promptText, selectedModel, (reply, err) -> {
+            manager.sendPrompt(sessionId, promptText, selectedProviderId, selectedModelId, (reply, err) -> {
                 String answer = err != null ? ("Error: " + friendly(err)) :
                     (reply == null || reply.isEmpty() ? "(No response)" : reply);
                 prefs.recordSession(sessionId, null, System.currentTimeMillis());
@@ -774,52 +798,258 @@ public class SlyMainActivity extends AppCompatActivity {
     }
 
     private void updateModelLabel() {
-        if (selectedModel == null || selectedModel.isEmpty()) modelPicker.setText("Model ▾");
-        else {
-            String m = selectedModel;
-            int slash = m.lastIndexOf('/');
-            if (slash >= 0 && slash < m.length() - 1) m = m.substring(slash + 1);
-            modelPicker.setText(m + " ▾");
+        if (selectedModelId == null || selectedModelId.isEmpty()) {
+            modelPicker.setText("Model ▾");
+            return;
         }
+        for (SlyOpenCodeManager.ModelInfo model : models) {
+            if (selectedProviderId.equals(model.providerId) && selectedModelId.equals(model.modelId)) {
+                modelPicker.setText(model.name + " ▾");
+                return;
+            }
+        }
+        modelPicker.setText(selectedModelId + " ▾");
     }
 
     private void loadModelsQuietly() {
-        manager.listModels((list, err) -> {
-            if (err != null || list == null) return;
-            models.clear();
-            models.addAll(list);
-            if ((selectedModel == null || selectedModel.isEmpty()) && !models.isEmpty()) {
-                selectedModel = models.get(0).id;
-                prefs.setLastModel(selectedModel);
-                updateModelLabel();
-            }
+        manager.listModels((catalog, err) -> {
+            if (err != null || catalog == null) return;
+            applyModelCatalog(catalog);
         });
     }
 
+    private void applyModelCatalog(SlyOpenCodeManager.ModelCatalog catalog) {
+        models.clear();
+        models.addAll(catalog.models);
+        providers.clear();
+        providers.addAll(catalog.providers);
+        if ((selectedModelId == null || selectedModelId.isEmpty()) && !models.isEmpty()) {
+            SlyOpenCodeManager.ModelInfo first = models.get(0);
+            selectedProviderId = first.providerId;
+            selectedModelId = first.modelId;
+            selectedModel = first.id;
+            prefs.setSelectedModel(selectedProviderId, selectedModelId);
+        }
+        updateModelLabel();
+    }
+
     private void showModelPicker() {
-        if (models.isEmpty()) {
-            toast("No models yet. Add a provider key in Settings.");
-            loadModelsQuietly();
-            return;
+        manager.listModels((catalog, err) -> {
+            if (err != null || catalog == null) {
+                toast("Could not load OpenCode models: " + (err == null ? "No catalog returned." : friendly(err)));
+                if (!models.isEmpty()) showModelCatalogSheet();
+                return;
+            }
+            applyModelCatalog(catalog);
+            showModelCatalogSheet();
+        });
+    }
+
+    private void showModelCatalogSheet() {
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(12));
+        root.setMinimumHeight(dp(480));
+
+        TextView title = new TextView(this);
+        title.setText("Choose a model");
+        title.setTextSize(20);
+        title.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
+        root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Search models and providers");
+        root.addView(search, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        scrollParams.topMargin = dp(8);
+        root.addView(scroll, scrollParams);
+        dialog.setContentView(root);
+        renderModelSections(content, "", dialog);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                renderModelSections(content, s.toString().trim().toLowerCase(), dialog);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        dialog.show();
+    }
+
+    private void renderModelSections(LinearLayout content, String query, BottomSheetDialog dialog) {
+        content.removeAllViews();
+        int matches = 0;
+
+        addPickerSection(content, "Free & Built-in (OpenCode Models)");
+        for (SlyOpenCodeManager.ModelInfo model : models) {
+            if (model.free && matchesModel(model, query)) {
+                addModelPickerRow(content, model, true, dialog);
+                matches++;
+            }
         }
-        String[] names = new String[models.size()];
-        int checked = 0;
-        for (int i = 0; i < models.size(); i++) {
-            names[i] = models.get(i).display();
-            if (models.get(i).id.equals(selectedModel)) checked = i;
+
+        addPickerSection(content, "Connected Providers (Ready to Use)");
+        for (SlyOpenCodeManager.ProviderInfo provider : providers) {
+            if (!provider.connected) continue;
+            boolean providerMatches = query.isEmpty() || contains(provider.name, query) || contains(provider.id, query);
+            boolean added = false;
+            for (SlyOpenCodeManager.ModelInfo model : models) {
+                if (!provider.id.equals(model.providerId) || model.free ||
+                    (!providerMatches && !matchesModel(model, query))) continue;
+                if (!added) {
+                    addProviderHeading(content, provider.name);
+                    added = true;
+                }
+                addModelPickerRow(content, model, false, dialog);
+                matches++;
+            }
+            if (!added && providerMatches) {
+                addProviderHeading(content, provider.name + " · Connected");
+                matches++;
+            }
         }
-        final int[] selected = {checked};
-        new AlertDialog.Builder(this)
-            .setTitle("Select model")
-            .setSingleChoiceItems(names, checked, (d, which) -> selected[0] = which)
-            .setPositiveButton("Use", (d, w) -> {
-                selectedModel = models.get(selected[0]).id;
-                prefs.setLastModel(selectedModel);
-                updateModelLabel();
-                manager.ensureServer((msg, err) -> toast(err == null ? "Connected!" : "Server restart needed"));
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+
+        addPickerSection(content, "All Supported Providers (Tap to Connect)");
+        for (SlyOpenCodeManager.ProviderInfo provider : providers) {
+            if (provider.connected || (!query.isEmpty() &&
+                !contains(provider.name, query) && !contains(provider.id, query) && !hasMatchingModel(provider.id, query)))
+                continue;
+            addProviderPickerRow(content, provider);
+            matches++;
+        }
+        if (matches == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No matching models or providers.");
+            empty.setTextColor(ContextCompat.getColor(this, R.color.sly_text_secondary));
+            empty.setPadding(0, dp(12), 0, dp(12));
+            content.addView(empty);
+        }
+    }
+
+    private void addPickerSection(LinearLayout content, String text) {
+        TextView heading = new TextView(this);
+        heading.setText(text);
+        heading.setTextColor(ContextCompat.getColor(this, R.color.sly_highlight));
+        heading.setTextSize(14);
+        heading.setPadding(0, dp(14), 0, dp(6));
+        content.addView(heading);
+    }
+
+    private void addProviderHeading(LinearLayout content, String name) {
+        TextView heading = new TextView(this);
+        heading.setText(name);
+        heading.setTextColor(ContextCompat.getColor(this, R.color.sly_text_secondary));
+        heading.setTextSize(13);
+        heading.setPadding(dp(4), dp(8), 0, dp(2));
+        content.addView(heading);
+    }
+
+    private void addModelPickerRow(LinearLayout content, SlyOpenCodeManager.ModelInfo model,
+                                   boolean showFreeBadge, BottomSheetDialog dialog) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        TextView label = new TextView(this);
+        label.setText(model.name + "\n" + model.provider);
+        label.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
+        label.setTextSize(14);
+        label.setMaxLines(2);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        if (showFreeBadge) {
+            TextView badge = new TextView(this);
+            badge.setText("FREE");
+            badge.setTextColor(Color.WHITE);
+            badge.setTextSize(10);
+            badge.setPadding(dp(8), dp(4), dp(8), dp(4));
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(ContextCompat.getColor(this, R.color.sly_accent2));
+            background.setCornerRadius(dp(10));
+            badge.setBackground(background);
+            row.addView(badge);
+        }
+        row.setOnClickListener(v -> {
+            selectedProviderId = model.providerId;
+            selectedModelId = model.modelId;
+            selectedModel = model.id;
+            prefs.setSelectedModel(selectedProviderId, selectedModelId);
+            updateModelLabel();
+            dialog.dismiss();
+        });
+        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addProviderPickerRow(LinearLayout content, SlyOpenCodeManager.ProviderInfo provider) {
+        TextView row = new TextView(this);
+        row.setText(provider.name + "\nConnect / Add Key");
+        row.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
+        row.setTextSize(14);
+        row.setPadding(dp(10), dp(10), dp(10), dp(10));
+        row.setOnClickListener(v -> showConnectProviderSheet(provider));
+        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private boolean hasMatchingModel(String providerId, String query) {
+        for (SlyOpenCodeManager.ModelInfo model : models)
+            if (providerId.equals(model.providerId) && matchesModel(model, query)) return true;
+        return false;
+    }
+
+    private boolean matchesModel(SlyOpenCodeManager.ModelInfo model, String query) {
+        if (query.isEmpty()) return true;
+        return contains(model.name, query) || contains(model.id, query) || contains(model.provider, query) ||
+            ("free".equals(query) && model.free);
+    }
+
+    private boolean contains(String value, String query) {
+        return value != null && value.toLowerCase().contains(query);
+    }
+
+    private void showConnectProviderSheet(SlyOpenCodeManager.ProviderInfo provider) {
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(16), dp(20), dp(20));
+        TextView title = new TextView(this);
+        title.setText("Connect " + provider.name);
+        title.setTextSize(19);
+        title.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
+        root.addView(title);
+        TextView detail = new TextView(this);
+        detail.setText("The key is sent only to your local OpenCode server.");
+        detail.setTextColor(ContextCompat.getColor(this, R.color.sly_text_secondary));
+        detail.setPadding(0, dp(6), 0, dp(8));
+        root.addView(detail);
+        EditText keyInput = new EditText(this);
+        keyInput.setSingleLine(true);
+        keyInput.setHint("Provider API key");
+        keyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+            android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(keyInput);
+        Button connect = new Button(this);
+        connect.setText("Connect");
+        root.addView(connect);
+        connect.setOnClickListener(v -> {
+            connect.setEnabled(false);
+            manager.connectProvider(provider.id, keyInput.getText().toString(), (result, err) -> {
+                if (err != null) {
+                    connect.setEnabled(true);
+                    toast("Could not connect provider: " + friendly(err));
+                    return;
+                }
+                dialog.dismiss();
+                toast(result);
+                loadModelsQuietly();
+            });
+        });
+        dialog.setContentView(root);
+        dialog.show();
     }
 
     private void loadHistory() {
