@@ -13,3 +13,14 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Added adaptive launcher icon generated from SLY logo (`>_` + sparkle mark, teal theme).
 - Added GitHub Actions workflow to build and publish beta APK releases.
 - Preserved GPLv3 license and upstream Termux notices.
+
+## v0.1.0 — SLY Terminal AI (upgrade)
+
+- Replaced plain setup screen with four-stage animated onboarding, tech-fact rotation, teal glow/scanner progress and a welcome transition with haptic checkmark burst.
+- Reworked OpenCode installation into checked steps with Termux-repo, npm and official-script fallbacks; verify `opencode --version` before serving; 30-second health check with 1-second retries; human-readable errors and one-tap Retry.
+- Added notification channels for live install/update progress, completion alerts and APK build results; runtime `POST_NOTIFICATIONS` request on Android 13+.
+- Redesigned chat UI: floating prompt, starter chips, model pill, typing indicator, streaming word reveal, copy toasts and haptics; removed the placeholder vector icon in favour of the official logo asset generated into all mipmap densities by CI.
+- Provider keys moved into expandable accordion rows with green/gray connection dots; keys remain encrypted with Android Keystore / EncryptedSharedPreferences.
+- Terminal is now hidden by default and revealed only via Settings → Developer Options → Show Terminal; removed the Terminal button from setup.
+- Raised `targetSdkVersion` to 36 with cleartext localhost traffic and a declared `specialUse` foreground-service type so installs on modern Android no longer show the legacy-version warning; `minSdkVersion` stays 24 with all four ABIs.
+- Added production `release` and side-by-side `beta` build types plus `.github/workflows/release.yml` publishing both `v0.1.0` and `v0.1.0-beta` with secret-backed signing and a CI-generated keystore fallback.
