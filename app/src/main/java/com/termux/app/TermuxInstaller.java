@@ -309,6 +309,43 @@ public final class TermuxInstaller {
         }
     }
 
+    /** Verify $PREFIX/lib/libandroid-support.so and fix permissions after symlinks are in place. */
+    private static void ensureInstalledLibraryPermissions() {
+        File libDir = new File(TERMUX_PREFIX_DIR_PATH, "lib");
+        int[] libs = chmodSharedLibraries(libDir);
+        Logger.logInfo(LOG_TAG, "chmod 0755/0700 on installed usr/lib/*.so*: " + libs[0] + " successful, " + libs[1] + " failed.");
+
+        File androidSupport = new File(libDir, "libandroid-support.so");
+        if (!androidSupport.exists())
+            throw new RuntimeException("Bootstrap is missing " + androidSupport.getAbsolutePath());
+        if (!androidSupport.canRead() || !androidSupport.canExecute()) {
+            chmodLibrary(androidSupport);
+            if (!androidSupport.canRead() || !androidSupport.canExecute())
+                throw new RuntimeException("Bootstrap library " + androidSupport.getAbsolutePath() + " is not readable and executable");
+        }
+    }
+
+    /** Prefer 0755 for shared libraries, falling back to 0700 and Java setters. */
+    private static boolean chmodLibrary(File file) {
+        try {
+            //noinspection OctalInteger
+            Os.chmod(file.getAbsolutePath(), 0755);
+            return true;
+        } catch (Exception e) {
+            try {
+                //noinspection OctalInteger
+                Os.chmod(file.getAbsolutePath(), 0700);
+                return true;
+            } catch (Exception ignored) {}
+            try {
+                return file.setReadable(true, false) && file.setExecutable(true, false);
+            } catch (Exception ignored) {
+                Logger.logError(LOG_TAG, "chmod 0755/0700 failed for " + file.getAbsolutePath() + ": " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
     public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
         Logger.logErrorExtended(LOG_TAG, "Bootstrap Error:\n" + message);
 
