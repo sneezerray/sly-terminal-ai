@@ -187,12 +187,30 @@ public class SlyOpenCodeManager {
                     return;
                 }
 
-                // Stage 1: base packages (8 -> 35)
+                // Write apt/dpkg path overrides before any package manager script runs.
+                ensureAptConfig();
+
+                // Stage 1: base packages (8 -> 35). pkg failures are warnings; never block OpenCode.
                 report(progress, 1, 5, "Setting up Linux core...");
-                runShell(termuxBin + "/bash " + termuxBin + "/pkg update -y || true; " +
-                    termuxBin + "/bash " + termuxBin + "/pkg install -y curl git ripgrep nodejs-lts || true; " +
-                    "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
-                    true, "Installing Linux core packages", true);
+                try {
+                    runShell(termuxBin + "/bash " + termuxBin + "/pkg update -y || true; " +
+                        termuxBin + "/bash " + termuxBin + "/pkg install -y curl git ripgrep nodejs-lts || true; " +
+                        "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
+                        true, "Installing Linux core packages", false);
+                } catch (Exception e) {
+                    appendLog("WARNING: pkg setup failed, continuing with OpenCode installers: " + e.getMessage());
+                }
+                try {
+                    // apt reads APT_CONFIG from the environment; pass -c explicitly too.
+                    runShell(aptWithConfig() + " update -y || true; " +
+                        aptWithConfig() + " install -y curl git ripgrep nodejs-lts || true; " +
+                        "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1",
+                        false, "Retrying core packages with apt-get -c", false);
+                } catch (Exception e) {
+                    appendLog("WARNING: apt-get fallback failed, continuing: " + e.getMessage());
+                }
+                if (!curlReady())
+                    appendLog("WARNING: usr/bin/curl is not usable yet; OpenCode installers will still be attempted.");
                 report(progress, 1, 35, "Linux core ready");
                 notifier.showProgress(35, "SLY is setting up", "Linux core ready");
 
@@ -200,7 +218,7 @@ public class SlyOpenCodeManager {
                 report(progress, 2, 38, "Installing OpenCode engine...");
                 if (!openCodeAvailable()) {
                     try {
-                        runShell("curl -fsSL https://hope2333.github.io/repo/install.sh | " + termuxBin + "/bash -s -- --install opencode",
+                        runShell("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH + " " + termuxBin + "/curl -fsSL https://hope2333.github.io/repo/install.sh | " + termuxBin + "/bash -s -- --install opencode",
                             true, "Installing OpenCode from Termux repo", true);
                     } catch (Exception e) {
                         appendLog("Native installer failed, trying npm fallback: " + e.getMessage());
@@ -216,7 +234,7 @@ public class SlyOpenCodeManager {
                 }
                 if (!openCodeAvailable()) {
                     try {
-                        runShell("curl -fsSL https://opencode.ai/v2/install | " + termuxBin + "/bash",
+                        runShell("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH + " " + termuxBin + "/curl -fsSL https://opencode.ai/v2/install | " + termuxBin + "/bash",
                             true, "Installing OpenCode with official script", true);
                     } catch (Exception e) {
                         appendLog("Official installer failed: " + e.getMessage());
@@ -321,6 +339,42 @@ public class SlyOpenCodeManager {
         } catch (Exception e) { return false; }
     }
 
+    private static String aptConfigPath() {
+        return TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/sly-apt.conf";
+    }
+
+    /** apt/dpkg ELFs have /data/data/com.termux baked in; redirect them via config and env. */
+    private static String buildAptConfig(String prefix) {
+        return "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
+            "Dir::Cache \"" + prefix + "/var/cache/apt\";\n" +
+            "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
+            "Dir::Etc::sourcelist \"" + prefix + "/etc/apt/sources.list\";\n" +
+            "Dir::Etc::sourceparts \"" + prefix + "/etc/apt/sources.list.d\";\n" +
+            "Dir::Bin::dpkg \"" + prefix + "/bin/dpkg\";\n" +
+            "DPkg::Options { \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--instdir=/\"; };\n";
+    }
+
+    /** Recreate the override config for installs that predate this fix. */
+    private void ensureAptConfig() throws Exception {
+        writeFile(new File(aptConfigPath()), buildAptConfig(TermuxConstants.TERMUX_PREFIX_DIR_PATH));
+    }
+
+    private static String aptWithConfig() {
+        String apt = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "apt-get").exists() ? "apt-get" : "apt";
+        return TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + apt + " -c \"" + aptConfigPath() + "\"";
+    }
+
+    /** Check usr/bin/curl directly so downloads can proceed even if pkg/apt failed. */
+    private boolean curlReady() {
+        try {
+            ShellResult r = shell("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH +
+                " \"" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/curl\" --version", false, false);
+            return r.code == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Exact Termux environment required by Android's linker for Java-launched binaries. */
     private static void applyTermuxEnvironment(ProcessBuilder pb) {
         pb.environment().put("HOME", TermuxConstants.TERMUX_HOME_DIR_PATH);
@@ -329,6 +383,9 @@ public class SlyOpenCodeManager {
         pb.environment().put("LD_LIBRARY_PATH", TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
         pb.environment().put("TMPDIR", TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
         pb.environment().put("LANG", "en_US.UTF-8");
+        pb.environment().put("APT_CONFIG", aptConfigPath());
+        pb.environment().put("DPKG_ADMINDIR", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/var/lib/dpkg");
+        pb.environment().put("DPKG_ROOT", "/");
     }
 
     private static String termuxPath() {
@@ -343,7 +400,10 @@ public class SlyOpenCodeManager {
             "; export PATH=" + termuxPath() +
             "; export LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH +
             "; export TMPDIR=" + TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH +
-            "; export LANG=en_US.UTF-8; ";
+            "; export LANG=en_US.UTF-8; " +
+            "; export APT_CONFIG=" + aptConfigPath() +
+            "; export DPKG_ADMINDIR=" + TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/var/lib/dpkg" +
+            "; export DPKG_ROOT=/; ";
     }
 
     private synchronized void startServer() throws Exception {
