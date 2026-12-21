@@ -400,7 +400,7 @@ public class SlyOpenCodeManager {
             "; export PATH=" + termuxPath() +
             "; export LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH +
             "; export TMPDIR=" + TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH +
-            "; export LANG=en_US.UTF-8; " +
+            "; export LANG=en_US.UTF-8" +
             "; export APT_CONFIG=" + aptConfigPath() +
             "; export DPKG_ADMINDIR=" + TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/var/lib/dpkg" +
             "; export DPKG_ROOT=/; ";
