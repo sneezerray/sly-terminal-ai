@@ -40,7 +40,8 @@ public class SlySettingsActivity extends AppCompatActivity {
 
     private SlyPrefs prefs;
     private SlyOpenCodeManager manager;
-    private TextView providerStatus, updateStatus;
+    private AppUpdateChecker appUpdateChecker;
+    private TextView providerStatus, updateStatus, appUpdateStatus;
     private Switch showTerminal;
 
     private EditText openai, anthropic, gemini, openrouter, deepseek, groq, xai, mistral;
@@ -52,6 +53,7 @@ public class SlySettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_sly_settings);
         prefs = new SlyPrefs(this);
         manager = new SlyOpenCodeManager(this);
+        appUpdateChecker = new AppUpdateChecker(this);
 
         openai = findViewById(R.id.key_openai);
         anthropic = findViewById(R.id.key_anthropic);
@@ -66,6 +68,7 @@ public class SlySettingsActivity extends AppCompatActivity {
         customKey = findViewById(R.id.key_custom_key);
         providerStatus = findViewById(R.id.sly_provider_status);
         updateStatus = findViewById(R.id.sly_update_status);
+        appUpdateStatus = findViewById(R.id.sly_app_update_status);
         showTerminal = findViewById(R.id.sly_show_terminal);
 
         for (int i = 0; i < HEADERS.length; i++) {
@@ -89,6 +92,7 @@ public class SlySettingsActivity extends AppCompatActivity {
         Button applyUpdate = findViewById(R.id.sly_apply_update);
         Button support = findViewById(R.id.sly_contact_support);
         Button terms = findViewById(R.id.sly_view_terms);
+        Button checkAppUpdate = findViewById(R.id.sly_check_app_update);
 
         save.setOnClickListener(v -> save());
         clear.setOnClickListener(v -> clearKeys());
@@ -96,8 +100,34 @@ public class SlySettingsActivity extends AppCompatActivity {
         applyUpdate.setOnClickListener(v -> applyUpdate());
         support.setOnClickListener(v -> contactSupport());
         terms.setOnClickListener(v -> showTerms());
+        checkAppUpdate.setOnClickListener(v -> checkAppUpdate());
 
         load();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        AppUpdateChecker.setForeground(true);
+    }
+
+    @Override protected void onPause() {
+        AppUpdateChecker.setForeground(false);
+        super.onPause();
+    }
+
+    private void checkAppUpdate() {
+        appUpdateStatus.setText("Checking GitHub for a newer SLY APK...");
+        appUpdateChecker.check((info, err) -> {
+            if (err != null) {
+                String detail = err.getMessage() == null ? "Unknown error" : err.getMessage();
+                appUpdateStatus.setText("Update check failed: " + detail);
+            } else if (info == null) {
+                appUpdateStatus.setText("You're on the latest SLY build.");
+            } else {
+                appUpdateStatus.setText("Available: " + info.tag + " (" + info.assetName + ")");
+                appUpdateChecker.prompt(this, info);
+            }
+        });
     }
 
     private void load() {
