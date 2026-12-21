@@ -371,7 +371,19 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 workingDirectory = currentSession.getCwd();
             }
 
-            TermuxSession newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
+            String executablePath = null;
+            String[] arguments = null;
+            if (!isFailSafe) {
+                executablePath = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash";
+                arguments = new String[] {
+                    "--noprofile",
+                    "--rcfile",
+                    TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH + "/profile"
+                };
+            }
+
+            TermuxSession newTermuxSession = service.createTermuxSession(executablePath, arguments,
+                null, workingDirectory, isFailSafe, sessionName);
             if (newTermuxSession == null) return;
 
             TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();

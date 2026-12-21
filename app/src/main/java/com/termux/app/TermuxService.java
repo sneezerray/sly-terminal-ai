@@ -52,6 +52,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -591,11 +592,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE)
             Logger.logVerboseExtended(LOG_TAG, executionCommand.toString());
 
+        String prefix = TermuxConstants.TERMUX_PREFIX_DIR_PATH;
+        HashMap<String, String> terminalEnvironment = new HashMap<>();
+        terminalEnvironment.put("PREFIX", prefix);
+        terminalEnvironment.put("HOME", TermuxConstants.TERMUX_HOME_DIR_PATH);
+        terminalEnvironment.put("PATH", TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" +
+            TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets:/system/bin");
+        terminalEnvironment.put("LD_LIBRARY_PATH", TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
+        terminalEnvironment.put("TMPDIR", TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+        terminalEnvironment.put("DPKG_ADMINDIR", prefix + "/var/lib/dpkg");
+        terminalEnvironment.put("APT_CONFIG", prefix + "/etc/apt/sly-apt.conf");
+
         // If the execution command was started for a plugin, only then will the stdout be set
         // Otherwise if command was manually started by the user like by adding a new terminal session,
         // then no need to set stdout
         TermuxSession newTermuxSession = TermuxSession.execute(this, executionCommand, getTermuxTerminalSessionClient(),
-            this, new TermuxShellEnvironment(), null, executionCommand.isPluginExecutionCommand);
+            this, new TermuxShellEnvironment(), terminalEnvironment, executionCommand.isPluginExecutionCommand);
         if (newTermuxSession == null) {
             Logger.logError(LOG_TAG, "Failed to execute new TermuxSession command for:\n" + executionCommand.getCommandIdAndLabelLogString());
             // If the execution command was started for a plugin, then process the error

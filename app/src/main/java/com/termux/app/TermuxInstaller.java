@@ -29,6 +29,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -273,19 +274,15 @@ public final class TermuxInstaller {
     }
 
     /** Write an apt config that points compiled apt/dpkg binaries at SLY's prefix. */
-    private static void writeSlyAptConfig() {
+    private static void writeSlyAptConfig() throws IOException {
         File dir = new File(TERMUX_STAGING_PREFIX_DIR_PATH, "etc/apt");
-        if (!dir.exists() && !dir.mkdirs()) {
-            Logger.logError(LOG_TAG, "Cannot create SLY apt config directory " + dir.getAbsolutePath());
-            return;
-        }
+        if (!dir.isDirectory() && !dir.mkdirs())
+            throw new IOException("Cannot create SLY apt config directory " + dir.getAbsolutePath());
         File config = new File(dir, "sly-apt.conf");
         try (FileOutputStream out = new FileOutputStream(config)) {
             out.write(buildSlyAptConfig(TERMUX_PREFIX_DIR_PATH).getBytes(StandardCharsets.UTF_8));
-            Logger.logInfo(LOG_TAG, "Wrote SLY apt config to " + config.getAbsolutePath());
-        } catch (Exception e) {
-            Logger.logError(LOG_TAG, "Failed to write SLY apt config: " + e.getMessage());
         }
+        Logger.logInfo(LOG_TAG, "Wrote SLY apt config to " + config.getAbsolutePath());
     }
 
     private static String buildSlyAptConfig(String prefix) {
