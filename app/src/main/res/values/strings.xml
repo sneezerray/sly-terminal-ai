@@ -258,4 +258,20 @@
     <string name="sly_install_updates">Install Update</string>
     <string name="sly_status_not_configured">Not configured</string>
     <string name="sly_status_connected">Connected</string>
+
+    <!-- SLY onboarding / welcome / empty state -->
+    <string name="sly_start_setup">Start Setup</string>
+    <string name="sly_retry">Retry Setup</string>
+    <string name="sly_welcome_title">Welcome to SLY</string>
+    <string name="sly_welcome_body">Welcome! Your AI terminal is ready.</string>
+    <string name="sly_start_chatting">Start Chatting →</string>
+    <string name="sly_empty_title">What can I help you build?</string>
+    <string name="sly_empty_body">SLY runs OpenCode locally on your phone. Add a provider key in Settings, then ask anything.</string>
+    <string name="sly_chip_1">Build a calculator APK</string>
+    <string name="sly_chip_2">Explain Python loops</string>
+    <string name="sly_chip_3">Write a website</string>
+    <string name="sly_chip_4">Debug my code</string>
+    <string name="sly_connected">Connected!</string>
+    <string name="sly_copied">Copied!</string>
+    <string name="sly_show_terminal">Show Terminal</string>
 </resources>
