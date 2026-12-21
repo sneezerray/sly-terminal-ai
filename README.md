@@ -15,7 +15,7 @@
 - **Terminal hidden by default** — enable it under **Settings → Developer Options → Show Terminal**.
 - **Notifications** — live install/update progress, completion alerts and APK build success/failure notifications (Android 8+ channels, Android 13+ runtime prompt).
 - **Official app icon** — `assets/sly_logo.jpg` is resized into all launcher densities and adaptive round icons by GitHub Actions on every build. The placeholder vector icon is gone.
-- **No legacy-install warning** — targets Android 16 (API 36) with cleartext localhost traffic and declared foreground-service type while keeping `minSdkVersion 24` (Android 7.0+).
+- **Upstream-compatible execution** — targets Android 9 (API 28) like upstream Termux GitHub/F-Droid builds so `execve()` works from `files/usr/bin`; `minSdkVersion 24` and `compileSdkVersion 36` are unchanged. Bootstrap extraction explicitly chmods `usr/bin/*`, `usr/libexec/*` and `usr/lib/*.so*`, and SLY re-chmods `usr/bin/*` if `bash` ever loses its executable bit.
 - **Dual releases** — production `com.sneezerray.sly` and beta `com.sneezerray.sly.beta` install side by side.
 
 - **Direct GitHub self-update** — SLY checks `/releases/latest` (Production) or `/releases` (Beta) on launch and from **Settings → About & Legal → Check for App Updates**. A rebuilt APK with the same `v0.1.0` tag is detected via its `updated_at` timestamp and the embedded build timestamp. A teal banner/dialog offers **Download & Install**; the APK streams with live progress and opens through Android's installer via `FileProvider`.
