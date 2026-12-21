@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.system.Os;
 
 import com.termux.app.TermuxInstaller;
 import com.termux.shared.logger.Logger;
@@ -97,7 +98,34 @@ public class SlyOpenCodeManager {
 
     /** Termux bash must never be executed until the bundled bootstrap has been extracted. */
     private boolean bashReady() {
-        return new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "bash").canExecute();
+        File bash = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "bash");
+        if (bash.canExecute()) return true;
+        appendLog("usr/bin/bash is not executable; re-applying chmod 0700 to usr/bin/*");
+        boolean chmodOk = chmodBinaries(new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH));
+        appendLog("usr/bin chmod result: " + (chmodOk ? "success" : "failed") + "; bash canExecute=" + bash.canExecute());
+        return bash.canExecute();
+    }
+
+    private boolean chmodBinaries(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] files = dir.listFiles();
+        if (files == null) return false;
+        boolean allOk = true;
+        for (File file : files) {
+            if (file.isDirectory()) continue;
+            try {
+                //noinspection OctalInteger
+                Os.chmod(file.getAbsolutePath(), 0700);
+            } catch (Exception e) {
+                boolean fallback = false;
+                try { fallback = file.setExecutable(true, false); } catch (Exception ignored) {}
+                if (!fallback) {
+                    allOk = false;
+                    appendLog("chmod 0700 failed for " + file.getName() + ": " + e.getMessage());
+                }
+            }
+        }
+        return allOk;
     }
 
     private String serverPassword() {
