@@ -6,8 +6,10 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -15,14 +17,34 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.termux.R;
 
+/** Expandable provider accordions, developer options, updates and legal info. */
 public class SlySettingsActivity extends AppCompatActivity {
+
+    private static final int[] HEADERS = {
+        R.id.prov_openai, R.id.prov_anthropic, R.id.prov_gemini, R.id.prov_openrouter,
+        R.id.prov_deepseek, R.id.prov_groq, R.id.prov_xai, R.id.prov_mistral, R.id.prov_custom
+    };
+    private static final int[] CONTENTS = {
+        R.id.content_openai, R.id.content_anthropic, R.id.content_gemini, R.id.content_openrouter,
+        R.id.content_deepseek, R.id.content_groq, R.id.content_xai, R.id.content_mistral, R.id.content_custom
+    };
+    private static final int[] DOTS = {
+        R.id.dot_openai, R.id.dot_anthropic, R.id.dot_gemini, R.id.dot_openrouter,
+        R.id.dot_deepseek, R.id.dot_groq, R.id.dot_xai, R.id.dot_mistral, R.id.dot_custom
+    };
+    private static final String[] KEYS = {
+        SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI,
+        SlyPrefs.PROVIDER_OPENROUTER, SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ,
+        SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL, SlyPrefs.PROVIDER_CUSTOM_KEY
+    };
 
     private SlyPrefs prefs;
     private SlyOpenCodeManager manager;
-    private TextView providerStatus;
-    private TextView updateStatus;
+    private TextView providerStatus, updateStatus;
+    private Switch showTerminal;
 
-    private EditText openai, anthropic, gemini, openrouter, deepseek, groq, xai, mistral, customUrl, customModel, customKey;
+    private EditText openai, anthropic, gemini, openrouter, deepseek, groq, xai, mistral;
+    private EditText customUrl, customModel, customKey;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -44,8 +66,22 @@ public class SlySettingsActivity extends AppCompatActivity {
         customKey = findViewById(R.id.key_custom_key);
         providerStatus = findViewById(R.id.sly_provider_status);
         updateStatus = findViewById(R.id.sly_update_status);
+        showTerminal = findViewById(R.id.sly_show_terminal);
 
-        load();
+        for (int i = 0; i < HEADERS.length; i++) {
+            final int index = i;
+            findViewById(HEADERS[i]).setOnClickListener(v -> {
+                View content = findViewById(CONTENTS[index]);
+                content.setVisibility(content.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            });
+        }
+
+        showTerminal.setChecked(prefs.isShowTerminal());
+        showTerminal.setOnCheckedChangeListener((b, checked) -> {
+            prefs.setShowTerminal(checked);
+            toast(checked ? "Terminal shown in drawer" : "Terminal hidden");
+        });
 
         Button save = findViewById(R.id.sly_save_keys);
         Button clear = findViewById(R.id.sly_clear_keys);
@@ -60,6 +96,8 @@ public class SlySettingsActivity extends AppCompatActivity {
         applyUpdate.setOnClickListener(v -> applyUpdate());
         support.setOnClickListener(v -> contactSupport());
         terms.setOnClickListener(v -> showTerms());
+
+        load();
     }
 
     private void load() {
@@ -79,11 +117,17 @@ public class SlySettingsActivity extends AppCompatActivity {
 
     private void refreshStatus() {
         int count = 0;
-        String[] keys = {SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI, SlyPrefs.PROVIDER_OPENROUTER,
-            SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ, SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL, SlyPrefs.PROVIDER_CUSTOM_KEY};
-        for (String k : keys) if (prefs.hasApiKey(k)) count++;
-        if (count == 0) providerStatus.setText("Status: Not configured. Add an API key to connect a model provider.");
-        else providerStatus.setText("Status: Connected (" + count + " provider key(s) saved). Restarting OpenCode server to apply...");
+        for (int i = 0; i < KEYS.length; i++) {
+            boolean connected;
+            if (i == KEYS.length - 1)
+                connected = prefs.hasApiKey(SlyPrefs.PROVIDER_CUSTOM_KEY) || prefs.hasApiKey(SlyPrefs.PROVIDER_CUSTOM_URL);
+            else connected = prefs.hasApiKey(KEYS[i]);
+            findViewById(DOTS[i]).setBackgroundResource(connected ? R.drawable.sly_dot_green : R.drawable.sly_dot_gray);
+            if (connected) count++;
+        }
+        providerStatus.setText(count == 0
+            ? "Status: Not configured. Expand a provider and add a key."
+            : "Status: Connected (" + count + " provider(s) saved). Keys are encrypted on this device.");
     }
 
     private void save() {
@@ -99,25 +143,24 @@ public class SlySettingsActivity extends AppCompatActivity {
         prefs.setApiKey(SlyPrefs.PROVIDER_CUSTOM_MODEL, customModel.getText().toString());
         prefs.setApiKey(SlyPrefs.PROVIDER_CUSTOM_KEY, customKey.getText().toString());
         refreshStatus();
-        Toast.makeText(this, "Saved. Restarting OpenCode server...", Toast.LENGTH_SHORT).show();
-        manager.ensureBootstrapAndServer((msg, err) -> {
-            if (err != null) providerStatus.setText("Status: Saved, but server restart failed: " + err.getMessage());
-            else providerStatus.setText("Status: Connected. " + msg);
-        });
+        toast("Saved. Restarting local server...");
+        manager.applyProviderChanges((msg, err) -> providerStatus.setText(err != null
+            ? "Saved, but server restart failed: " + err.getMessage()
+            : "Connected. Keys applied to the local server."));
     }
 
     private void clearKeys() {
         new AlertDialog.Builder(this)
             .setTitle("Remove API keys")
-            .setMessage("Remove all saved API keys from this device?")
+            .setMessage("Remove all saved provider keys from this device?")
             .setPositiveButton("Remove", (d, w) -> {
-                for (String k : new String[]{SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI, SlyPrefs.PROVIDER_OPENROUTER,
-                    SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ, SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL,
-                    SlyPrefs.PROVIDER_CUSTOM_URL, SlyPrefs.PROVIDER_CUSTOM_MODEL, SlyPrefs.PROVIDER_CUSTOM_KEY}) {
-                    prefs.setApiKey(k, "");
-                }
+                String[] all = {SlyPrefs.PROVIDER_OPENAI, SlyPrefs.PROVIDER_ANTHROPIC, SlyPrefs.PROVIDER_GEMINI,
+                    SlyPrefs.PROVIDER_OPENROUTER, SlyPrefs.PROVIDER_DEEPSEEK, SlyPrefs.PROVIDER_GROQ,
+                    SlyPrefs.PROVIDER_XAI, SlyPrefs.PROVIDER_MISTRAL, SlyPrefs.PROVIDER_CUSTOM_URL,
+                    SlyPrefs.PROVIDER_CUSTOM_MODEL, SlyPrefs.PROVIDER_CUSTOM_KEY};
+                for (String key : all) prefs.setApiKey(key, "");
                 load();
-                Toast.makeText(this, "Keys removed.", Toast.LENGTH_SHORT).show();
+                toast("All keys removed.");
             })
             .setNegativeButton("Cancel", null)
             .show();
@@ -125,35 +168,37 @@ public class SlySettingsActivity extends AppCompatActivity {
 
     private void checkUpdates() {
         updateStatus.setText("Checking for OpenCode updates...");
-        manager.checkForUpdates((msg, err) -> {
-            if (err != null) updateStatus.setText("Update check failed: " + err.getMessage());
-            else updateStatus.setText(msg);
-        });
+        manager.checkForUpdates((msg, err) -> updateStatus.setText(err != null
+            ? "Update check failed: " + err.getMessage() : msg));
     }
 
     private void applyUpdate() {
         updateStatus.setText("Updating OpenCode...");
-        manager.applyUpdate((msg, err) -> {
-            if (err != null) updateStatus.setText("Update failed: " + err.getMessage());
-            else updateStatus.setText(msg);
-        });
+        manager.applyUpdate((msg, err) -> updateStatus.setText(err != null
+            ? "Update failed: " + err.getMessage() : msg));
     }
 
     private void contactSupport() {
         Intent i = new Intent(Intent.ACTION_SENDTO);
         i.setData(Uri.parse("mailto:sneezerray@gmail.com"));
         i.putExtra(Intent.EXTRA_SUBJECT, "SLY Support / Feedback");
-        i.putExtra(Intent.EXTRA_TEXT, "Hi Sneezer Ray,\n\nDevice: " + Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ")\n\nIssue/feedback:\n");
-        try { startActivity(i); } catch (ActivityNotFoundException e) { Toast.makeText(this, "No email app found. Email: sneezerray@gmail.com", Toast.LENGTH_LONG).show(); }
+        i.putExtra(Intent.EXTRA_TEXT, "Device: " + Build.MANUFACTURER + " " + Build.MODEL +
+            " (Android " + Build.VERSION.RELEASE + ")\n\nIssue:\n");
+        try { startActivity(i); }
+        catch (ActivityNotFoundException e) { toast("No email app. Email sneezerray@gmail.com"); }
     }
 
     private void showTerms() {
-        String terms = "SLY is provided \"as is\" under GPLv3. No warranty.\n\n" +
-            "• You are responsible for your own API keys, provider costs, and commands executed in the terminal.\n" +
-            "• Review AI-generated code/APKs before distribution or production use.\n" +
-            "• Privacy: Zero telemetry. Data stays on-device except requests to AI providers you configure and GitHub update checks.\n" +
-            "• Source code: https://github.com/sneezerray/sly-terminal-ai\n\n" +
-            "Support: sneezerray@gmail.com";
-        new AlertDialog.Builder(this).setTitle("Terms of Service & Privacy").setMessage(terms).setPositiveButton("OK", null).show();
+        new AlertDialog.Builder(this)
+            .setTitle("Terms of Service & Privacy")
+            .setMessage("SLY is GPLv3 software. No warranty.\n\n" +
+                "• You are responsible for your API keys, provider costs and terminal commands.\n" +
+                "• Review AI-generated code and APKs before distribution.\n" +
+                "• Zero telemetry. Data stays on-device except requests to your configured providers and GitHub update checks.\n" +
+                "• Source: https://github.com/sneezerray/sly-terminal-ai\n\nSupport: sneezerray@gmail.com")
+            .setPositiveButton("OK", null)
+            .show();
     }
+
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 }
