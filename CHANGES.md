@@ -44,3 +44,9 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Verified every `SYMLINKS.txt` entry with `Os.lstat()` after creation and checked `usr/lib/libandroid-support.so` after the prefix rename.
 - Applied `chmod 0755` (with `0700` fallback) to `usr/lib/*.so*` and confirmed they are readable and executable before `bash` runs.
 - Rewrote `README.md` for search discovery and added repository topics for Termux, Android, AI, OpenCode and GPLv3.
+## v0.1.0 — shebang path fix (same version tag)
+
+- Rewrote `/data/data/com.termux` to `/data/data/com.sneezerray.sly` in extracted text scripts under `usr/bin`, `usr/etc`, `usr/libexec` and `usr/share` before any symlink or script runs, skipping ELF and other binary files.
+- Added post-extract verification for `usr/bin/pkg`, `usr/bin/apt`, `usr/bin/termux-*` and `usr/etc/apt/sources.list` to fail fast if an upstream path remains.
+- `pkg` and piped OpenCode installer scripts are now executed explicitly with SLY's `usr/bin/bash`, so a stale `#!` cannot trigger "bad interpreter: Permission denied".
+- Rebuilt and overwritten `v0.1.0` and `v0.1.0-beta` in place; no new tag or version bump.
