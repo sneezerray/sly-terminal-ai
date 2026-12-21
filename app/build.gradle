@@ -90,6 +90,7 @@ android {
 
         beta {
             initWith release
+            matchingFallbacks = ['release', 'debug']
             applicationIdSuffix ".beta"
             versionNameSuffix "-beta"
             signingConfig signingConfigs.beta
