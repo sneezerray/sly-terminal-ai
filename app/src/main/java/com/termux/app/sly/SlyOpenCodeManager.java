@@ -162,6 +162,7 @@ public class SlyOpenCodeManager {
         exec.execute(() -> {
             try {
                 appendLog("=== SLY setup started ===");
+                final String termuxBin = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH;
                 report(progress, 1, 0, "Preparing your workspace...");
                 notifier.showProgress(0, "SLY is setting up", "Preparing your workspace");
 
@@ -188,7 +189,8 @@ public class SlyOpenCodeManager {
 
                 // Stage 1: base packages (8 -> 35)
                 report(progress, 1, 5, "Setting up Linux core...");
-                runShell("pkg update -y || true; pkg install -y curl git ripgrep nodejs-lts || true; " +
+                runShell(termuxBin + "/bash " + termuxBin + "/pkg update -y || true; " +
+                    termuxBin + "/bash " + termuxBin + "/pkg install -y curl git ripgrep nodejs-lts || true; " +
                     "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
                     true, "Installing Linux core packages", true);
                 report(progress, 1, 35, "Linux core ready");
@@ -198,7 +200,7 @@ public class SlyOpenCodeManager {
                 report(progress, 2, 38, "Installing OpenCode engine...");
                 if (!openCodeAvailable()) {
                     try {
-                        runShell("curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode",
+                        runShell("curl -fsSL https://hope2333.github.io/repo/install.sh | " + termuxBin + "/bash -s -- --install opencode",
                             true, "Installing OpenCode from Termux repo", true);
                     } catch (Exception e) {
                         appendLog("Native installer failed, trying npm fallback: " + e.getMessage());
@@ -214,7 +216,7 @@ public class SlyOpenCodeManager {
                 }
                 if (!openCodeAvailable()) {
                     try {
-                        runShell("curl -fsSL https://opencode.ai/v2/install | bash",
+                        runShell("curl -fsSL https://opencode.ai/v2/install | " + termuxBin + "/bash",
                             true, "Installing OpenCode with official script", true);
                     } catch (Exception e) {
                         appendLog("Official installer failed: " + e.getMessage());
