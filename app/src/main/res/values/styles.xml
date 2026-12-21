@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:android="http://schemas.android.com/apk/res/android">
+    <style name="SLY" parent="Theme.MaterialComponents.DayNight.NoActionBar" />
+
     <style name="TermuxAlertDialogStyle" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">@color/sly_accent</item>
         <item name="android:textColorPrimary">@color/sly_text</item>
@@ -28,7 +30,7 @@
         <item name="cornerRadius">14dp</item>
     </style>
 
-    <style name="SLY.Card">
+    <style name="SLY.Card" parent="">
         <item name="android:background">@drawable/sly_card_bg</item>
         <item name="android:padding">16dp</item>
     </style>
