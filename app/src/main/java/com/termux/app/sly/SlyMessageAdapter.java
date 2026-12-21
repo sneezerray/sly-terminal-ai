@@ -16,15 +16,33 @@ import java.util.List;
 public class SlyMessageAdapter extends RecyclerView.Adapter<SlyMessageAdapter.VH> {
     public static class Msg {
         public final String role;
-        public final String text;
+        public String text;
         public Msg(String role, String text) { this.role = role; this.text = text; }
     }
 
-    private final List<Msg> items = new ArrayList<>();
+    public interface CopyListener { void onCopy(String text); }
 
+    private final List<Msg> items = new ArrayList<>();
+    private CopyListener copyListener;
+
+    public void setCopyListener(CopyListener l) { copyListener = l; }
     public void add(Msg m) { items.add(m); notifyItemInserted(items.size() - 1); }
     public void clear() { items.clear(); notifyDataSetChanged(); }
     public List<Msg> getItems() { return items; }
+    public int size() { return items.size(); }
+
+    public void replaceLast(String role, String text) {
+        if (items.isEmpty()) { add(new Msg(role, text)); return; }
+        int i = items.size() - 1;
+        items.set(i, new Msg(role, text));
+        notifyItemChanged(i);
+    }
+
+    public void updateAt(int position, String text) {
+        if (position < 0 || position >= items.size()) return;
+        items.get(position).text = text;
+        notifyItemChanged(position);
+    }
 
     @Override public int getItemViewType(int position) {
         return "user".equals(items.get(position).role) ? 1 : 2;
@@ -37,13 +55,24 @@ public class SlyMessageAdapter extends RecyclerView.Adapter<SlyMessageAdapter.VH
     }
 
     @Override public void onBindViewHolder(@NonNull VH holder, int position) {
-        holder.text.setText(items.get(position).text);
+        final Msg msg = items.get(position);
+        holder.text.setText(msg.text);
+        holder.itemView.setOnLongClickListener(v -> {
+            if (copyListener != null && !"typing".equals(msg.role)) {
+                copyListener.onCopy(msg.text);
+                return true;
+            }
+            return false;
+        });
     }
 
     @Override public int getItemCount() { return items.size(); }
 
     static class VH extends RecyclerView.ViewHolder {
-        TextView text;
-        VH(@NonNull View itemView) { super(itemView); text = itemView.findViewById(R.id.sly_msg_text); }
+        final TextView text;
+        VH(@NonNull View itemView) {
+            super(itemView);
+            text = itemView.findViewById(R.id.sly_msg_text);
+        }
     }
 }
