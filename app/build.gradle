@@ -23,6 +23,7 @@ android {
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
         versionCode 1
         versionName "0.1.0"
+        buildConfigField "long", "SLY_BUILD_TIMESTAMP", System.currentTimeMillis() + "L"
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
