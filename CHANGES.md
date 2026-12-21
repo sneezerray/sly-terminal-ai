@@ -24,3 +24,10 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Terminal is now hidden by default and revealed only via Settings → Developer Options → Show Terminal; removed the Terminal button from setup.
 - Raised `targetSdkVersion` to 36 with cleartext localhost traffic and a declared `specialUse` foreground-service type so installs on modern Android no longer show the legacy-version warning; `minSdkVersion` stays 24 with all four ABIs.
 - Added production `release` and side-by-side `beta` build types plus `.github/workflows/release.yml` publishing both `v0.1.0` and `v0.1.0-beta` with secret-backed signing and a CI-generated keystore fallback.
+## v0.1.0 — self-update & first-launch hardening (same version tag)
+
+- Added `AppUpdateChecker`: launch-time and manual GitHub Releases checks comparing remote `tag_name` and asset `updated_at` with local `versionName` and the new embedded `SLY_BUILD_TIMESTAMP`, so a rebuilt `v0.1.0` APK is still detected.
+- Added a teal update banner/dialog with **Download & Install**, OkHttp streaming progress, `REQUEST_INSTALL_PACKAGES` handling and `FileProvider`-backed package installation.
+- Fixed `usr/bin/bash: No such file or directory` by extracting the bundled Termux bootstrap via `TermuxInstaller.setupBootstrapIfNeeded()` before any shell call, with `bash` executability guards in all shell/server paths.
+- Fixed the All Files Access retry loop by prompting only once and only when `Environment.isExternalStorageManager()` is false.
+- Configured release workflows with `overwrite_files: true` so `v0.1.0` and `v0.1.0-beta` assets are replaced in place without new tags or version bumps.
