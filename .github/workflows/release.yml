@@ -79,7 +79,7 @@ jobs:
           else
             keytool -genkeypair -v -keystore "$RUNNER_TEMP/sly-release.jks" \
               -alias alias -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass xrj45yWGLbsO7W0v -kepass xrj45yWGLbsO7W0v \
+              -storepass xrj45yWGLbsO7W0v -keypass xrj45yWGLbsO7W0v \
               -dname "CN=SLY CI, OU=SLY, O=SLY, L=Internet, ST=Internet, C=US" >/dev/null
             echo "KEYSTORE_PASSWORD=xrj45yWGLbsO7W0v" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=alias" >> "$GITHUB_ENV"
