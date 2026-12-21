@@ -183,6 +183,10 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="SLY is a GPLv3 fork of Termux that wraps OpenCode in a mobile-first chat UI." android:textColor="@color/sly_text" />
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Maintainer: Sneezer Ray (sneezerray@gmail.com)\nSource: https://github.com/sneezerray/sly-terminal-ai" android:textColor="@color/sly_text_secondary" />
+            <TextView android:id="@+id/sly_app_update_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="@string/sly_app_update_status" android:textColor="@color/sly_text_secondary" android:textSize="13sp" />
+            <Button android:id="@+id/sly_check_app_update" style="@style/SLY.Button.Outlined" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:text="@string/sly_check_app_update" android:textAllCaps="false" />
             <Button android:id="@+id/sly_contact_support" style="@style/SLY.Button.Outlined" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="Contact Support / Send Feedback" android:textAllCaps="false" />
             <Button android:id="@+id/sly_view_terms" style="@style/SLY.Button.Outlined" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Terms of Service &amp; Privacy" android:textAllCaps="false" />
         </LinearLayout>
