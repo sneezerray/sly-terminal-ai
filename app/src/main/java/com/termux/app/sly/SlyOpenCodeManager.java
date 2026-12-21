@@ -319,6 +319,31 @@ public class SlyOpenCodeManager {
         } catch (Exception e) { return false; }
     }
 
+    /** Exact Termux environment required by Android's linker for Java-launched binaries. */
+    private static void applyTermuxEnvironment(ProcessBuilder pb) {
+        pb.environment().put("HOME", TermuxConstants.TERMUX_HOME_DIR_PATH);
+        pb.environment().put("PREFIX", TermuxConstants.TERMUX_PREFIX_DIR_PATH);
+        pb.environment().put("PATH", termuxPath());
+        pb.environment().put("LD_LIBRARY_PATH", TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
+        pb.environment().put("TMPDIR", TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+        pb.environment().put("LANG", "en_US.UTF-8");
+    }
+
+    private static String termuxPath() {
+        return TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" +
+            TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets:/system/bin";
+    }
+
+    /** Re-export inside login shells, which may otherwise drop LD_LIBRARY_PATH. */
+    private static String termuxEnvCommand() {
+        return "export PREFIX=" + TermuxConstants.TERMUX_PREFIX_DIR_PATH +
+            "; export HOME=" + TermuxConstants.TERMUX_HOME_DIR_PATH +
+            "; export PATH=" + termuxPath() +
+            "; export LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH +
+            "; export TMPDIR=" + TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH +
+            "; export LANG=en_US.UTF-8; ";
+    }
+
     private synchronized void startServer() throws Exception {
         if (!bashReady()) throw new RuntimeException("Linux core is not ready yet. Run setup first.");
         if (serverProcess != null) {
@@ -328,16 +353,14 @@ public class SlyOpenCodeManager {
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
         cmd.add("-lc");
-        cmd.add("export PATH=" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":$PATH; " +
+        cmd.add(termuxEnvCommand() +
             "export OPENCODE_SERVER_PASSWORD=" + shellQuote(serverPassword()) + "; " +
             "export OPENCODE_SERVER_USERNAME=opencode; " +
             buildProviderEnvExports() +
             "exec opencode serve --hostname " + HOST + " --port " + PORT);
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
-        pb.environment().put("HOME", TermuxConstants.TERMUX_HOME_DIR_PATH);
-        pb.environment().put("PREFIX", TermuxConstants.TERMUX_PREFIX_DIR_PATH);
-        pb.environment().put("PATH", TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":/system/bin");
+        applyTermuxEnvironment(pb);
         serverProcess = pb.start();
         final Process process = serverProcess;
         exec.execute(() -> {
@@ -381,12 +404,10 @@ public class SlyOpenCodeManager {
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
         cmd.add(login ? "-lc" : "-c");
-        cmd.add("export PATH=" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":$PATH; " + command);
+        cmd.add(termuxEnvCommand() + command);
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
-        pb.environment().put("HOME", TermuxConstants.TERMUX_HOME_DIR_PATH);
-        pb.environment().put("PREFIX", TermuxConstants.TERMUX_PREFIX_DIR_PATH);
-        pb.environment().put("PATH", TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":/system/bin");
+        applyTermuxEnvironment(pb);
         Process p = pb.start();
         StringBuilder out = new StringBuilder();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
