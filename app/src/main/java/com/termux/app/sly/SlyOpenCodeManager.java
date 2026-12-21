@@ -1049,6 +1049,48 @@ public class SlyOpenCodeManager {
         });
     }
 
+    public void getSessionMessages(String sessionId, Callback<List<ChatMessage>> cb) {
+        exec.execute(() -> {
+            try {
+                if (sessionId == null || sessionId.isEmpty())
+                    throw new RuntimeException("Select a chat session first.");
+                String path = (isApiV2() ? "/api/session/" : "/session/") +
+                    Uri.encode(sessionId) + "/message";
+                Request req = new Request.Builder().url(BASE_URL + path)
+                    .header("Authorization", Credentials.basic("opencode", serverPassword()))
+                    .get().build();
+                try (Response res = http.newCall(req).execute()) {
+                    String body = res.body() != null ? res.body().string() : "";
+                    if (!res.isSuccessful())
+                        throw new RuntimeException("Could not load chat history: HTTP " + res.code() + " " + body);
+                    JSONArray messages;
+                    try {
+                        messages = new JSONArray(body);
+                    } catch (Exception e) {
+                        JSONObject response = new JSONObject(body);
+                        messages = response.optJSONArray("messages");
+                        if (messages == null) throw e;
+                    }
+                    List<ChatMessage> result = new ArrayList<>();
+                    for (int i = 0; i < messages.length(); i++) {
+                        JSONObject message = messages.optJSONObject(i);
+                        if (message == null) continue;
+                        JSONObject info = message.optJSONObject("info");
+                        if (info == null) info = message;
+                        String role = info.optString("role", "");
+                        if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                        JSONArray parts = message.optJSONArray("parts");
+                        String text = parts == null ? info.optString("text", message.optString("text", ""))
+                            : partsToText(parts);
+                        if (!text.isEmpty() && !"(No text response)".equals(text))
+                            result.add(new ChatMessage(role, text));
+                    }
+                    post(cb, result, null);
+                }
+            } catch (Exception e) { post(cb, null, e); }
+        });
+    }
+
     private synchronized boolean isApiV2() throws Exception {
         if (apiV2 != null) return apiV2;
         Request request = new Request.Builder().url(BASE_URL + "/api/info")
@@ -1144,7 +1186,7 @@ public class SlyOpenCodeManager {
         return sb.length() == 0 ? "(No text response)" : sb.toString();
     }
 
-    public void getSessions(Callback<List<String[]>> cb) {
+    public void getSessions(Callback<List<SlyPrefs.ChatSession>> cb) {
         exec.execute(() -> {
             try {
                 Request req = new Request.Builder().url(BASE_URL + (isApiV2() ? "/api/session" : "/session"))
@@ -1152,11 +1194,17 @@ public class SlyOpenCodeManager {
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
                     if (!res.isSuccessful()) throw new RuntimeException("History unavailable: " + res.code());
-                    List<String[]> out = new ArrayList<>();
+                    List<SlyPrefs.ChatSession> out = new ArrayList<>();
                     JSONArray arr = new JSONArray(b);
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.getJSONObject(i);
-                        out.add(new String[]{o.optString("id", ""), o.optString("title", "Untitled")});
+                        String id = o.optString("id", "");
+                        if (id.isEmpty()) continue;
+                        JSONObject time = o.optJSONObject("time");
+                        long updatedAt = time == null ? o.optLong("updatedAt", System.currentTimeMillis())
+                            : time.optLong("updated", System.currentTimeMillis());
+                        if (updatedAt > 0 && updatedAt < 100000000000L) updatedAt *= 1000;
+                        out.add(new SlyPrefs.ChatSession(id, o.optString("title", "Untitled chat"), updatedAt));
                     }
                     post(cb, out, null);
                 }
