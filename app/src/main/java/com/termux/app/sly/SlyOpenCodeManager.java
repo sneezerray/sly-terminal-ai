@@ -365,11 +365,14 @@ public class SlyOpenCodeManager {
         try {
             File f = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log");
             if (!f.exists()) return "";
-            java.util.List<String> lines = java.nio.file.Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
             StringBuilder sb = new StringBuilder();
-            int from = Math.max(0, lines.size() - 12);
-            for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
-            if (sb.length() > maxChars) return sb.substring(sb.length() - maxChars);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append('\n');
+                    if (sb.length() > maxChars && sb.length() > 0) sb.delete(0, sb.length() - maxChars);
+                }
+            }
             return sb.toString();
         } catch (Exception e) { return ""; }
     }
