@@ -209,6 +209,9 @@ public final class TermuxInstaller {
                         }
                     }
 
+                    // Explicitly set executable bits before anything under $PREFIX is executed.
+                    ensureBootstrapExecutablePermissions();
+
                     if (symlinks.isEmpty())
                         throw new RuntimeException("No SYMLINKS.txt encountered");
                     for (Pair<String, String> symlink : symlinks) {
@@ -242,6 +245,68 @@ public final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    /** Recursively chmod $PREFIX/bin, $PREFIX/libexec and $PREFIX/lib/*.so* after extraction. */
+    private static void ensureBootstrapExecutablePermissions() {
+        chmodExecutableTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "bin"), false, "usr/bin");
+        chmodExecutableTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "libexec"), true, "usr/libexec");
+        int[] libs = chmodSharedLibraries(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "lib"));
+        Logger.logInfo(LOG_TAG, "chmod 0700 on usr/lib/*.so*: " + libs[0] + " successful, " + libs[1] + " failed.");
+    }
+
+    private static void chmodExecutableTree(File dir, boolean recursive, String label) {
+        if (dir == null || !dir.isDirectory()) {
+            Logger.logError(LOG_TAG, "Cannot chmod " + label + ": directory missing " + (dir == null ? "" : dir.getAbsolutePath()));
+            return;
+        }
+        File[] entries = dir.listFiles();
+        if (entries == null) {
+            Logger.logError(LOG_TAG, "Cannot chmod " + label + ": listFiles() returned null");
+            return;
+        }
+        int ok = 0;
+        int failed = 0;
+        for (File file : entries) {
+            if (file.isDirectory()) {
+                if (recursive) chmodExecutableTree(file, true, label + "/" + file.getName());
+                continue;
+            }
+            if (chmod0700(file)) ok++; else failed++;
+        }
+        Logger.logInfo(LOG_TAG, "chmod 0700 on " + label + "/*: " + ok + " successful, " + failed + " failed.");
+    }
+
+    private static int[] chmodSharedLibraries(File dir) {
+        int ok = 0;
+        int failed = 0;
+        if (dir == null || !dir.isDirectory()) return new int[]{ok, failed};
+        File[] entries = dir.listFiles();
+        if (entries == null) return new int[]{ok, failed};
+        for (File file : entries) {
+            if (file.isDirectory()) {
+                int[] nested = chmodSharedLibraries(file);
+                ok += nested[0];
+                failed += nested[1];
+            } else if (file.getName().contains(".so")) {
+                if (chmod0700(file)) ok++; else failed++;
+            }
+        }
+        return new int[]{ok, failed};
+    }
+
+    private static boolean chmod0700(File file) {
+        try {
+            //noinspection OctalInteger
+            Os.chmod(file.getAbsolutePath(), 0700);
+            return true;
+        } catch (Exception e) {
+            try { return file.setExecutable(true, false); }
+            catch (Exception ignored) {
+                Logger.logError(LOG_TAG, "chmod 0700 failed for " + file.getAbsolutePath() + ": " + e.getMessage());
+                return false;
+            }
+        }
     }
 
     public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
