@@ -18,6 +18,9 @@
 - **No legacy-install warning** — targets Android 16 (API 36) with cleartext localhost traffic and declared foreground-service type while keeping `minSdkVersion 24` (Android 7.0+).
 - **Dual releases** — production `com.sneezerray.sly` and beta `com.sneezerray.sly.beta` install side by side.
 
+- **Direct GitHub self-update** — SLY checks `/releases/latest` (Production) or `/releases` (Beta) on launch and from **Settings → About & Legal → Check for App Updates**. A rebuilt APK with the same `v0.1.0` tag is detected via its `updated_at` timestamp and the embedded build timestamp. A teal banner/dialog offers **Download & Install**; the APK streams with live progress and opens through Android's installer via `FileProvider`.
+- **Clean first launch** — the bundled Termux bootstrap is extracted automatically before `bash` or `pkg` is ever invoked, and All Files Access is requested only once so Retry never loops back to Settings.
+
 ## Downloads
 
 - **Production:** https://github.com/sneezerray/sly-terminal-ai/releases/tag/v0.1.0
