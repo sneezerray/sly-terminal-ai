@@ -29,7 +29,7 @@
         <item name="cornerRadius">26dp</item>
         <item name="textAllCaps">false</item>
     </style>
-    <style name="SLY.Chip" parent="Widget.MaterialComponents.TextView">
+    <style name="SLY.Chip">
         <item name="android:background">@drawable/sly_chip_bg</item>
         <item name="android:paddingStart">14dp</item>
         <item name="android:paddingEnd">14dp</item>
