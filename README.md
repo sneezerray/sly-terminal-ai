@@ -1,41 +1,63 @@
-# SLY — Terminal AI
+# SLY — Terminal AI: The AI-Assisted Termux GUI for Android
 
-**SLY** is a GPLv3 fork of [`termux/termux-app`](https://github.com/termux/termux-app) that wraps [OpenCode](https://github.com/anomalyco/opencode) in a clean, ChatGPT-style mobile interface with SLY's greenish-teal theme.
+**SLY** is an **AI-assisted Termux** experience: an **Android Linux terminal GUI** that turns the full Linux terminal on Android into a friendly, **ChatGPT-style terminal app**. Built on **OpenCode Android**, it lets you **run shell commands with AI**, install packages, edit projects and build APKs directly from your phone.
 
-[![Build & Release SLY Beta](https://github.com/sneezerray/sly-terminal-ai/actions/workflows/release-beta.yml/badge.svg)](https://github.com/sneezerray/sly-terminal-ai/actions/workflows/release-beta.yml)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE.md)
+[![Platform: Android 7.0+ / API 24](https://img.shields.io/badge/platform-Android%207.0%2B%20%2F%20API%2024-green.svg)](https://developer.android.com/about/versions/nougat)
+[![Architectures: Universal](https://img.shields.io/badge/architectures-Universal-purple.svg)](https://github.com/sneezerray/sly-terminal-ai/releases/tag/v0.1.0)
+[![Latest release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-brightgreen.svg)](https://github.com/sneezerray/sly-terminal-ai/releases/tag/v0.1.0)
 [![Build & Release SLY](https://github.com/sneezerray/sly-terminal-ai/actions/workflows/release.yml/badge.svg)](https://github.com/sneezerray/sly-terminal-ai/actions/workflows/release.yml)
 
-## What's new
+## What is SLY?
 
-- **Animated four-stage first-launch setup** — Linux core, OpenCode engine, configuration and a celebratory welcome. Rotating cool tech facts, pulsing teal glow, shimmering progress and green checkmarks. No manual terminal commands.
-- **Reliable OpenCode install** — Termux repo installer first, automatic npm / official-script fallbacks, `opencode --version` verification before `opencode serve --hostname 127.0.0.1 --port 4096`, and a **30-second** health check with one-second retries for slower phones such as the Galaxy A06.
-- **Clear retry flow** — any failure shows a human-readable message and a one-tap **Retry Setup** button. Full step-by-step output is logged to `~/.sly/setup.log`.
-- **ChatGPT-style chat** — minimal top bar with history drawer, pill-shaped model picker and New Chat; empty-state greeting with starter prompt chips; floating rounded prompt box with attach and animated send; bouncing typing indicator and word-by-word reply reveal; haptics and `Connected!` / `Copied!` toasts.
-- **Provider accordions** — OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, xAI, Mistral and a custom OpenAI-compatible endpoint, each with a green/gray status dot. Keys stay encrypted on-device with Android Keystore / EncryptedSharedPreferences.
-- **Terminal hidden by default** — enable it under **Settings → Developer Options → Show Terminal**.
-- **Notifications** — live install/update progress, completion alerts and APK build success/failure notifications (Android 8+ channels, Android 13+ runtime prompt).
-- **Official app icon** — `assets/sly_logo.jpg` is resized into all launcher densities and adaptive round icons by GitHub Actions on every build. The placeholder vector icon is gone.
-- **Upstream-compatible execution** — targets Android 9 (API 28) like upstream Termux GitHub/F-Droid builds so `execve()` works from `files/usr/bin`; `minSdkVersion 24` and `compileSdkVersion 36` are unchanged. Bootstrap extraction explicitly chmods `usr/bin/*`, `usr/libexec/*` and `usr/lib/*.so*`, and SLY re-chmods `usr/bin/*` if `bash` ever loses its executable bit.
-- **Dual releases** — production `com.sneezerray.sly` and beta `com.sneezerray.sly.beta` install side by side.
+SLY is a legally compliant **GPLv3 fork** of [`termux/termux-app`](https://github.com/termux/termux-app) powered by [OpenCode](https://github.com/anomalyco/opencode). It keeps the complete Termux Linux environment under the hood but replaces the blank prompt with a conversational, ChatGPT-style mobile interface—so you can ask for a result in plain English and let OpenCode do the shell work for you. The app ships with the official SLY logo, a greenish-teal theme, and a one-tap setup flow that extracts the bundled bootstrap and starts the local AI server automatically.
 
-- **Direct GitHub self-update** — SLY checks `/releases/latest` (Production) or `/releases` (Beta) on launch and from **Settings → About & Legal → Check for App Updates**. A rebuilt APK with the same `v0.1.0` tag is detected via its `updated_at` timestamp and the embedded build timestamp. A teal banner/dialog offers **Download & Install**; the APK streams with live progress and opens through Android's installer via `FileProvider`.
-- **Clean first launch** — the bundled Termux bootstrap is extracted automatically before `bash` or `pkg` is ever invoked, and All Files Access is requested only once so Retry never loops back to Settings.
+## What It Can Do for You
 
-## Downloads
+### Key Features
 
-- **Production:** https://github.com/sneezerray/sly-terminal-ai/releases/tag/v0.1.0
-- **Beta:** https://github.com/sneezerray/sly-terminal-ai/releases/tag/v0.1.0-beta
+- **Execute commands automatically** — Describe what you want in plain English and SLY runs shell commands, installs packages, inspects files and fixes errors inside your Termux environment for you.
+- **Build & code on mobile** — Create scripts, edit projects, manage Git/GitHub repositories and compile Android APKs right from your phone, with live progress feedback.
+- **Beginner-friendly & power-user ready** — The terminal is tucked away cleanly by default so anyone can start immediately. Power users can reveal the full Termux terminal anytime in **Settings → Developer Options → Show Terminal**.
+- **Bring your own AI model** — Connect OpenAI (ChatGPT), Anthropic (Claude), Google Gemini, OpenRouter, DeepSeek, Groq, xAI, Mistral or any custom OpenAI-compatible endpoint. Keys stay on-device.
+- **Auto-configured & self-updating** — SLY sets up the Linux bootstrap and OpenCode on launch, checks for both OpenCode and SLY app updates, collects zero telemetry, and supports **Android 7.0+** (`minSdkVersion 24`).
+- **Direct GitHub updates** — Production checks `/releases/latest` and Beta checks `/releases`; rebuilt APKs with the same `v0.1.0` tag are detected from their `updated_at` timestamp and installed through a teal **Download & Install** prompt.
+- **Side-by-side releases** — Production (`com.sneezerray.sly`) and Beta (`com.sneezerray.sly.beta`) can be installed together.
 
-Workflows: [`release.yml`](.github/workflows/release.yml) (`workflow_dispatch` with `both` / `beta` / `production`, plus `v*` tags) and [`release-beta.yml`](.github/workflows/release-beta.yml).
+## Why Choose SLY Over Standard Termux?
 
-Everything is built in GitHub Actions — no Android SDK, Gradle caches or build artifacts are kept on your device.
+| Capability | SLY | Standard Termux |
+| --- | --- | --- |
+| Beginner-friendly Chat UI | ✅ ChatGPT-style chat with starter prompts and model picker | ❌ Terminal prompt only |
+| AI executes commands for you | ✅ OpenCode runs shell commands, installs packages and debugs errors | ❌ You type every command |
+| Auto-setup & auto-updates | ✅ Bootstrap + OpenCode install on first launch; app and engine update checks | ❌ Manual bootstrap/package setup |
+| Full Termux power when needed | ✅ Enable the complete terminal in **Settings → Developer Options → Show Terminal** | ✅ Always available |
 
-## Legal & source
+## Download & Install (Android 7.0+)
 
-- Application ID: `com.sneezerray.sly` (beta: `com.sneezerray.sly.beta`)
-- Maintainer: **Sneezer Ray** (`sneezerray@gmail.com`)
-- License: **GPLv3** — [`LICENSE.md`](LICENSE.md), [`NOTICE.md`](NOTICE.md), [`CHANGES.md`](CHANGES.md), [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md)
-- Source: https://github.com/sneezerray/sly-terminal-ai
-- OpenCode: [`anomalyco/opencode`](https://github.com/anomalyco/opencode) (MIT)
+- [Download SLY v0.1.0 Production APK](https://github.com/sneezerray/sly-terminal-ai/releases/download/v0.1.0/sly-universal-production.apk) — stable universal build.
+- [Download SLY v0.1.0-beta APK](https://github.com/sneezerray/sly-terminal-ai/releases/download/v0.1.0-beta/sly-universal-beta.apk) — beta universal build.
+- [Browse all SLY releases](https://github.com/sneezerray/sly-terminal-ai/releases) for release notes and previous builds.
+
+Everything is compiled in GitHub Actions—no Android SDK, Gradle cache or APK is stored on your device.
+
+## FAQ
+
+**Can SLY run alongside Termux?**  
+Yes. SLY uses the application ID `com.sneezerray.sly` (Beta: `com.sneezerray.sly.beta`), so it installs side by side with the official Termux app.
+
+**Is SLY free and open source?**  
+Yes. SLY is released under the [GPLv3 License](LICENSE.md). See the [project notice](NOTICE.md) and [terms of service](TERMS_OF_SERVICE.md) for details.
+
+**Which Android versions are supported?**  
+SLY requires Android 7.0 (API 24) or newer and runs on universal ARM and x86 architectures.
+
+## Legal & Source
+
+- **Application ID:** `com.sneezerray.sly` (Beta: `com.sneezerray.sly.beta`)
+- **Maintainer:** **Sneezer Ray** — [email Sneezer Ray](mailto:sneezerray@gmail.com)
+- **License:** [GPLv3](LICENSE.md) · [NOTICE.md](NOTICE.md) · [CHANGES.md](CHANGES.md) · [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md)
+- **Source code:** [sneezerray/sly-terminal-ai](https://github.com/sneezerray/sly-terminal-ai)
+- **OpenCode:** [anomalyco/opencode](https://github.com/anomalyco/opencode) (MIT)
 
 > SLY is beta software. Review AI-generated commands, code and APKs before running or distributing them.
