@@ -1,19 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="sly_bg">#06282A</color>
-    <color name="sly_surface">#0A3C3F</color>
-    <color name="sly_surface_alt">#0D4447</color>
-    <color name="sly_border">#146B6D</color>
+    <color name="sly_bg">#041A1C</color>
+    <color name="sly_surface">#0A2E31</color>
+    <color name="sly_surface_alt">#0D3B3E</color>
+    <color name="sly_border">#1F6F73</color>
     <color name="sly_accent">#0D9488</color>
+    <color name="sly_accent2">#2DD4BF</color>
     <color name="sly_accent_soft">#1AA39A</color>
     <color name="sly_highlight">#CBEBF0</color>
     <color name="sly_highlight_light">#E0F2FE</color>
-    <color name="sly_text">#FFFFFF</color>
+    <color name="sly_text">#F2FBFC</color>
     <color name="sly_text_secondary">#9CC7C9</color>
     <color name="sly_user_bubble">#0D9488</color>
-    <color name="sly_ai_bubble">#0A3C3F</color>
+    <color name="sly_ai_bubble">#0A2E31</color>
     <color name="sly_danger">#E57373</color>
-    <color name="sly_success">#7DD3A8</color>
+    <color name="sly_success">#4ADE80</color>
     <color name="sly_icon_bg">#0D9488</color>
     <color name="black">#000000</color>
     <color name="white">#FFFFFF</color>
