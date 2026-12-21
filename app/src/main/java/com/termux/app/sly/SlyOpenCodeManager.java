@@ -28,12 +28,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -62,7 +65,8 @@ public class SlyOpenCodeManager {
     private final OkHttpClient http;
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private Process serverProcess;
+    private static volatile Process serverProcess;
+    private volatile Boolean apiV2;
 
     public interface Callback<T> { void onResult(T result, Exception error); }
     public interface ProgressCallback { void onProgress(int stage, int percent, String message); }
@@ -88,6 +92,17 @@ public class SlyOpenCodeManager {
         final int code;
         final String output;
         ShellResult(int code, String output) { this.code = code; this.output = output; }
+    }
+
+    private static class ReleaseAsset {
+        final String name;
+        final String url;
+        final long size;
+        ReleaseAsset(String name, String url, long size) {
+            this.name = name;
+            this.url = url;
+            this.size = size;
+        }
     }
 
     public SlyOpenCodeManager(Context context) {
@@ -166,7 +181,12 @@ public class SlyOpenCodeManager {
     public void ensureBootstrapAndServer(Callback<String> cb) { setup(null, cb); }
 
     public void setup(ProgressCallback progress, Callback<String> cb) {
-        runSetup(progress, cb, true);
+        runSetup(progress, cb, true, false);
+    }
+
+    /** Force a fresh direct GitHub download, even when OpenCode is already installed. */
+    public void downloadFromGitHub(ProgressCallback progress, Callback<String> cb) {
+        runSetup(progress, cb, true, true);
     }
 
     public void importOpenCodeArchive(Uri uri, ProgressCallback progress, Callback<String> cb) {
@@ -327,7 +347,9 @@ public class SlyOpenCodeManager {
 
     private static boolean isInstallableArchiveEntry(String name) {
         String lower = name.toLowerCase(Locale.US);
-        return lower.equals("opencode") || lower.equals("opencode.bin") || lower.contains(".so");
+        return lower.equals("opencode") || lower.equals("opencode2") ||
+            lower.equals("opencode.bin") || lower.equals("opencode2.bin") ||
+            lower.matches(".*\\.so(\\..*)?$");
     }
 
     private void installExtractedFiles(File staging) throws Exception {
@@ -337,10 +359,10 @@ public class SlyOpenCodeManager {
         for (File source : candidates) {
             String name = source.getName();
             File target;
-            if (name.equalsIgnoreCase("opencode")) {
+            if (name.equalsIgnoreCase("opencode") || name.equalsIgnoreCase("opencode2")) {
                 target = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "opencode");
                 executableFound = true;
-            } else if (name.equalsIgnoreCase("opencode.bin")) {
+            } else if (name.equalsIgnoreCase("opencode.bin") || name.equalsIgnoreCase("opencode2.bin")) {
                 target = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "libexec/opencode/opencode.bin");
             } else {
                 target = new File(TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH, name);
@@ -349,7 +371,8 @@ public class SlyOpenCodeManager {
             if (parent != null && !parent.exists() && !parent.mkdirs())
                 throw new RuntimeException("Could not create " + parent.getAbsolutePath());
             copyFile(source, target);
-            if (name.equalsIgnoreCase("opencode") || name.equalsIgnoreCase("opencode.bin")) {
+            if (name.equalsIgnoreCase("opencode") || name.equalsIgnoreCase("opencode2") ||
+                name.equalsIgnoreCase("opencode.bin") || name.equalsIgnoreCase("opencode2.bin")) {
                 try {
                     Os.chmod(target.getAbsolutePath(), 0755);
                 } catch (Exception e) {
@@ -419,7 +442,7 @@ public class SlyOpenCodeManager {
         }
     }
 
-    private void runSetup(ProgressCallback progress, Callback<String> cb, boolean allowBootstrap) {
+    private void runSetup(ProgressCallback progress, Callback<String> cb, boolean allowBootstrap, boolean forceDownload) {
         exec.execute(() -> {
             try {
                 appendLog("=== SLY setup started ===");
@@ -438,7 +461,7 @@ public class SlyOpenCodeManager {
                         try {
                             TermuxInstaller.setupBootstrapIfNeeded(activity, () -> {
                                 appendLog("Bootstrap callback received");
-                                exec.execute(() -> runSetup(progress, cb, false));
+                                exec.execute(() -> runSetup(progress, cb, false, forceDownload));
                             });
                         } catch (Exception e) {
                             Logger.logStackTraceWithMessage(LOG_TAG, "bootstrap failed", e);
@@ -451,56 +474,39 @@ public class SlyOpenCodeManager {
                 // Write apt/dpkg path overrides before any package manager script runs.
                 ensureAptConfig();
 
-                // Stage 1: base packages (8 -> 35). pkg failures are warnings; never block OpenCode.
-                report(progress, 1, 5, "Setting up Linux core...");
-                try {
-                    runShell(termuxBin + "/bash " + termuxBin + "/pkg update -y || true; " +
-                        termuxBin + "/bash " + termuxBin + "/pkg install -y curl git ripgrep nodejs-lts || true; " +
-                        "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
-                        true, "Installing Linux core packages", false);
-                } catch (Exception e) {
-                    appendLog("WARNING: pkg setup failed, continuing with OpenCode installers: " + e.getMessage());
+                // Stage 1: package tools are optional; in-app OkHttp handles all downloads.
+                report(progress, 1, 5, "Checking Linux download tools...");
+                File pkg = new File(termuxBin, "pkg");
+                if (pkg.isFile()) {
+                    try {
+                        ShellResult install = shell(termuxBin + "/bash " + shellQuote(pkg.getAbsolutePath()) +
+                            " install -y git curl unzip tar", true, false);
+                        if (install.code != 0)
+                            appendLog("WARNING: pkg could not install git/curl/unzip/tar (exit " + install.code + "); continuing with in-app HTTP.");
+                    } catch (Exception e) {
+                        appendLog("WARNING: pkg installation failed; continuing with in-app HTTP: " + e.getMessage());
+                    }
+                } else {
+                    appendLog("pkg is unavailable; using Java/OkHttp for GitHub API and archive downloads.");
                 }
+                boolean gitReady;
                 try {
-                    // apt reads APT_CONFIG from the environment; pass -c explicitly too.
-                    runShell(aptWithConfig() + " update -y || true; " +
-                        aptWithConfig() + " install -y curl git ripgrep nodejs-lts || true; " +
-                        "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1",
-                        false, "Retrying core packages with apt-get -c", false);
+                    ShellResult gitCheck = shell(shellQuote(new File(termuxBin, "git").getAbsolutePath()) +
+                        " --version", false, false);
+                    gitReady = gitCheck.code == 0;
                 } catch (Exception e) {
-                    appendLog("WARNING: apt-get fallback failed, continuing: " + e.getMessage());
+                    gitReady = false;
                 }
-                if (!curlReady())
-                    appendLog("WARNING: usr/bin/curl is not usable yet; OpenCode installers will still be attempted.");
+                boolean curlAvailable = curlReady();
+                appendLog("Stage 1 tools: git=" + gitReady + " (" + termuxBin + "/git), curl=" +
+                    curlAvailable + " (" + termuxBin + "/curl); downloads use in-app OkHttp.");
                 report(progress, 1, 35, "Linux core ready");
                 notifier.showProgress(35, "SLY is setting up", "Linux core ready");
 
-                // Stage 2: OpenCode engine (35 -> 70)
-                report(progress, 2, 38, "Installing OpenCode engine...");
-                if (!openCodeAvailable()) {
-                    try {
-                        runShell("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH + " " + termuxBin + "/curl -fsSL https://hope2333.github.io/repo/install.sh | " + termuxBin + "/bash -s -- --install opencode",
-                            true, "Installing OpenCode from Termux repo", true);
-                    } catch (Exception e) {
-                        appendLog("Native installer failed, trying npm fallback: " + e.getMessage());
-                    }
-                }
-                if (!openCodeAvailable()) {
-                    try {
-                        runShell("npm install -g @opencode/cli@latest || npm install -g opencode-ai",
-                            true, "Installing OpenCode with npm", true);
-                    } catch (Exception e) {
-                        appendLog("npm fallback failed, trying official script: " + e.getMessage());
-                    }
-                }
-                if (!openCodeAvailable()) {
-                    try {
-                        runShell("LD_LIBRARY_PATH=" + TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH + " " + termuxBin + "/curl -fsSL https://opencode.ai/v2/install | " + termuxBin + "/bash",
-                            true, "Installing OpenCode with official script", true);
-                    } catch (Exception e) {
-                        appendLog("Official installer failed: " + e.getMessage());
-                    }
-                }
+                // Stage 2: download the native Android build directly from GitHub.
+                report(progress, 2, 38, "Checking for OpenCode...");
+                if (forceDownload) stopServerProcess();
+                if (forceDownload || !openCodeAvailable()) installLatestOpenCode(progress);
                 if (!openCodeAvailable()) {
                     throw new RuntimeException("OpenCode could not be installed on this device. Check your internet connection and retry. Details: " + setupLogPath());
                 }
@@ -536,6 +542,143 @@ public class SlyOpenCodeManager {
                 post(cb, null, new RuntimeException(msg));
             }
         });
+    }
+
+    private void installLatestOpenCode(ProgressCallback progress) throws Exception {
+        String[] repositories = {
+            "Hope2333/opencode-termux",
+            "guysoft/opencode-termux"
+        };
+        Exception lastError = null;
+        for (int i = 0; i < repositories.length; i++) {
+            ReleaseAsset asset = null;
+            File archive = null;
+            File staging = null;
+            try {
+                asset = latestOpenCodeAsset(repositories[i], i == 0);
+                if (asset == null) {
+                    appendLog("No matching aarch64 OpenCode asset in " + repositories[i] + " latest release.");
+                    continue;
+                }
+                appendLog("Downloading " + asset.name + " from " + repositories[i]);
+                archive = downloadAsset(asset, progress);
+                staging = new File(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH,
+                    "opencode-staging-" + UUID.randomUUID());
+                if (!staging.mkdirs()) throw new RuntimeException("Could not create temporary extraction folder.");
+
+                String lower = asset.name.toLowerCase(Locale.US);
+                if (lower.endsWith(".zip")) extractZipCandidates(archive, staging);
+                else extractTarArchive(archive, staging, lower.endsWith(".deb"));
+
+                if (!archive.delete()) appendLog("WARNING: could not delete downloaded archive immediately: " + archive);
+                archive = null;
+                installExtractedFiles(staging);
+                String version = openCodeVersion();
+                if (version.isEmpty()) throw new RuntimeException("Downloaded OpenCode failed `opencode --version` verification.");
+                prefs.setOpenCodeVersion(version);
+                appendLog("GitHub OpenCode installation verified: " + version);
+                return;
+            } catch (Exception e) {
+                lastError = e;
+                appendLog("GitHub download/install failed for " + repositories[i] + ": " + e.getMessage());
+            } finally {
+                if (archive != null && archive.exists() && !archive.delete())
+                    appendLog("WARNING: could not remove temporary archive: " + archive);
+                if (staging != null) deleteTree(staging, staging, new HashSet<>());
+            }
+        }
+        throw new RuntimeException("Could not download and install OpenCode from either GitHub release. " +
+            (lastError == null || lastError.getMessage() == null ? "" : lastError.getMessage()), lastError);
+    }
+
+    private ReleaseAsset latestOpenCodeAsset(String repository, boolean primary) throws Exception {
+        Request request = new Request.Builder()
+            .url("https://api.github.com/repos/" + repository + "/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "SLY-Terminal-AI")
+            .get().build();
+        try (Response response = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+            .newCall(request).execute()) {
+            String body = response.body() == null ? "" : response.body().string();
+            if (!response.isSuccessful())
+                throw new RuntimeException("GitHub Releases API returned HTTP " + response.code() + " for " + repository);
+            JSONArray assets = new JSONObject(body).optJSONArray("assets");
+            if (assets == null) return null;
+            List<ReleaseAsset> matches = new ArrayList<>();
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject item = assets.optJSONObject(i);
+                if (item == null) continue;
+                String name = item.optString("name", "");
+                String lower = name.toLowerCase(Locale.US);
+                boolean valid;
+                if (primary) {
+                    valid = !lower.contains("wrapper") && !lower.startsWith("opencode1") &&
+                        ((lower.matches("^opencode[_-].*aarch64.*\\.deb$")) ||
+                         (lower.matches("^opencode-[^/]*aarch64[^/]*\\.pkg\\.tar\\.xz$")));
+                } else {
+                    valid = lower.matches("^opencode2?-[^/]*-android-aarch64\\.zip$");
+                }
+                String url = item.optString("browser_download_url", "");
+                if (!valid || !url.startsWith("https://github.com/")) continue;
+                matches.add(new ReleaseAsset(name, url, item.optLong("size", -1)));
+            }
+            if (matches.isEmpty()) return null;
+            Collections.sort(matches, (left, right) -> compareAssetVersions(right.name, left.name));
+            return matches.get(0);
+        }
+    }
+
+    private static int compareAssetVersions(String left, String right) {
+        Matcher leftNumbers = Pattern.compile("\\d+").matcher(left);
+        Matcher rightNumbers = Pattern.compile("\\d+").matcher(right);
+        while (leftNumbers.find() && rightNumbers.find()) {
+            int compared = new java.math.BigInteger(leftNumbers.group())
+                .compareTo(new java.math.BigInteger(rightNumbers.group()));
+            if (compared != 0) return compared;
+        }
+        return left.compareToIgnoreCase(right);
+    }
+
+    private File downloadAsset(ReleaseAsset asset, ProgressCallback progress) throws Exception {
+        File tempDir = new File(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+        if (!tempDir.exists() && !tempDir.mkdirs())
+            throw new RuntimeException("Could not create " + tempDir.getAbsolutePath());
+        String safeName = new File(asset.name).getName().replaceAll("[^A-Za-z0-9._-]", "_");
+        File destination = new File(tempDir, "opencode-" + UUID.randomUUID() + "-" + safeName);
+        Request request = new Request.Builder().url(asset.url)
+            .header("User-Agent", "SLY-Terminal-AI").get().build();
+        try (Response response = http.newBuilder().callTimeout(20, TimeUnit.MINUTES).build()
+            .newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null)
+                throw new RuntimeException("OpenCode download returned HTTP " + response.code());
+            long total = response.body().contentLength() > 0 ? response.body().contentLength() : asset.size;
+            long downloaded = 0;
+            long lastReport = 0;
+            byte[] buffer = new byte[64 * 1024];
+            try (InputStream input = response.body().byteStream();
+                 OutputStream output = new FileOutputStream(destination)) {
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                    downloaded += count;
+                    if (downloaded - lastReport >= 512 * 1024 || (total > 0 && downloaded == total)) {
+                        int percent = total > 0 ? (int) Math.min(68, 40 + (downloaded * 28 / total)) : 40;
+                        String detail = String.format(Locale.US, "Downloading %s — %d%% · %.1f / %.1f MB",
+                            asset.name, total > 0 ? (int) (downloaded * 100 / total) : percent,
+                            downloaded / 1048576.0, total > 0 ? total / 1048576.0 : downloaded / 1048576.0);
+                        report(progress, 2, percent, detail);
+                        notifier.showProgress(percent, "Downloading OpenCode", detail);
+                        lastReport = downloaded;
+                    }
+                }
+                output.flush();
+            }
+        } catch (Exception e) {
+            if (destination.exists() && !destination.delete())
+                appendLog("WARNING: could not remove partial download: " + destination);
+            throw e;
+        }
+        return destination;
     }
 
     private void report(ProgressCallback cb, int stage, int percent, String message) {
@@ -669,10 +812,12 @@ public class SlyOpenCodeManager {
 
     private synchronized void startServer() throws Exception {
         if (!bashReady()) throw new RuntimeException("Linux core is not ready yet. Run setup first.");
+        if (isServerHealthy()) return;
         if (serverProcess != null) {
             try { serverProcess.exitValue(); serverProcess = null; }
             catch (IllegalThreadStateException ignored) { return; }
         }
+        apiV2 = null;
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
         cmd.add("-lc");
@@ -803,6 +948,7 @@ public class SlyOpenCodeManager {
     public void listModels(Callback<List<ModelInfo>> cb) {
         exec.execute(() -> {
             try {
+                isApiV2();
                 Request req = new Request.Builder().url(BASE_URL + "/config/providers")
                     .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
                 try (Response res = http.newCall(req).execute()) {
@@ -853,9 +999,10 @@ public class SlyOpenCodeManager {
     public void createSession(String title, Callback<String> cb) {
         exec.execute(() -> {
             try {
+                boolean v2 = isApiV2();
                 JSONObject body = new JSONObject();
                 if (title != null && !title.isEmpty()) body.put("title", title);
-                Request req = new Request.Builder().url(BASE_URL + "/session")
+                Request req = new Request.Builder().url(BASE_URL + (v2 ? "/api/session" : "/session"))
                     .header("Authorization", Credentials.basic("opencode", serverPassword()))
                     .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
                 try (Response res = http.newCall(req).execute()) {
@@ -870,7 +1017,9 @@ public class SlyOpenCodeManager {
     public void sendPrompt(String sessionId, String text, String model, Callback<String> cb) {
         exec.execute(() -> {
             try {
+                boolean v2 = isApiV2();
                 String sid = (sessionId == null || sessionId.isEmpty()) ? "" : sessionId;
+                if (sid.isEmpty()) throw new RuntimeException("Start a chat session before sending a prompt.");
                 JSONObject body = new JSONObject();
                 JSONArray parts = new JSONArray();
                 JSONObject part = new JSONObject();
@@ -885,16 +1034,82 @@ public class SlyOpenCodeManager {
                     } else body.put("model", model);
                     prefs.setLastModel(model);
                 }
-                Request req = new Request.Builder().url(BASE_URL + "/session/" + sid + "/message")
+                String promptPath = v2 ? "/api/session/" + Uri.encode(sid) + "/prompt"
+                    : "/session/" + Uri.encode(sid) + "/message";
+                Request req = new Request.Builder().url(BASE_URL + promptPath)
                     .header("Authorization", Credentials.basic("opencode", serverPassword()))
                     .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
                     if (!res.isSuccessful()) throw new RuntimeException("Send failed: " + res.code() + " " + b);
-                    post(cb, extractAssistantText(b), null);
+                    String answer = v2 ? readApiEvents(sid) : extractAssistantText(b);
+                    post(cb, answer, null);
                 }
             } catch (Exception e) { post(cb, null, e); }
         });
+    }
+
+    private synchronized boolean isApiV2() throws Exception {
+        if (apiV2 != null) return apiV2;
+        Request request = new Request.Builder().url(BASE_URL + "/api/info")
+            .header("Authorization", Credentials.basic("opencode", serverPassword()))
+            .get().build();
+        try (Response response = http.newBuilder().callTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS).build().newCall(request).execute()) {
+            apiV2 = response.isSuccessful();
+            if (apiV2) appendLog("OpenCode API probe: /api/info responded; using V2 routes.");
+            else appendLog("OpenCode API probe: /api/info returned HTTP " + response.code() + "; using V1 routes.");
+            return apiV2;
+        }
+    }
+
+    private String readApiEvents(String sessionId) throws Exception {
+        Request request = new Request.Builder().url(BASE_URL + "/api/event")
+            .header("Authorization", Credentials.basic("opencode", serverPassword()))
+            .header("Accept", "text/event-stream")
+            .get().build();
+        OkHttpClient events = http.newBuilder().callTimeout(2, TimeUnit.MINUTES)
+            .readTimeout(2, TimeUnit.MINUTES).build();
+        try (Response response = events.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null)
+                throw new RuntimeException("OpenCode V2 event stream failed: HTTP " + response.code());
+            StringBuilder latestText = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                response.body().byteStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String data = line.substring(5).trim();
+                    if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                    JSONObject event;
+                    try { event = new JSONObject(data); }
+                    catch (Exception ignored) { continue; }
+                    JSONObject properties = event.optJSONObject("properties");
+                    if (properties == null) properties = event.optJSONObject("payload");
+                    if (properties == null) continue;
+
+                    JSONObject eventPart = properties.optJSONObject("part");
+                    JSONObject info = properties.optJSONObject("info");
+                    String eventSession = properties.optString("sessionID",
+                        eventPart == null ? "" : eventPart.optString("sessionID", ""));
+                    if (eventSession.isEmpty() && info != null) eventSession = info.optString("sessionID", "");
+                    if (!eventSession.isEmpty() && !sessionId.equals(eventSession)) continue;
+
+                    if (eventPart != null && "text".equals(eventPart.optString("type"))) {
+                        String value = eventPart.optString("text", "");
+                        if (!value.isEmpty()) latestText.setLength(0);
+                        latestText.append(value);
+                    }
+                    String type = event.optString("type", "");
+                    if (type.equals("session.idle") || type.equals("session.status") &&
+                        "idle".equals(properties.optString("status"))) {
+                        if (latestText.length() > 0) return latestText.toString();
+                    }
+                }
+            }
+            if (latestText.length() > 0) return latestText.toString();
+            throw new RuntimeException("OpenCode V2 finished without a text response. Check setup.log.");
+        }
     }
 
     private String extractAssistantText(String body) {
@@ -932,7 +1147,7 @@ public class SlyOpenCodeManager {
     public void getSessions(Callback<List<String[]>> cb) {
         exec.execute(() -> {
             try {
-                Request req = new Request.Builder().url(BASE_URL + "/session")
+                Request req = new Request.Builder().url(BASE_URL + (isApiV2() ? "/api/session" : "/session"))
                     .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
                 try (Response res = http.newCall(req).execute()) {
                     String b = res.body() != null ? res.body().string() : "";
@@ -956,23 +1171,18 @@ public class SlyOpenCodeManager {
     public void checkForUpdates(Callback<String> cb) {
         exec.execute(() -> {
             try {
-                String out = shell("pkg show opencode 2>/dev/null | grep -E 'Version|Package' || opencode --version 2>/dev/null || echo 'Version check unavailable'",
-                    true, false).output.trim();
-                post(cb, out.isEmpty() ? "No version information available." : out, null);
+                ReleaseAsset latest = latestOpenCodeAsset("Hope2333/opencode-termux", true);
+                if (latest == null) latest = latestOpenCodeAsset("guysoft/opencode-termux", false);
+                if (latest == null) throw new RuntimeException("No compatible aarch64 OpenCode release is available.");
+                String installed = openCodeVersion();
+                post(cb, (installed.isEmpty() ? "Installed version unavailable" : "Installed: " + installed) +
+                    "\nLatest GitHub asset: " + latest.name, null);
             } catch (Exception e) { post(cb, null, e); }
         });
     }
 
     public void applyUpdate(Callback<String> cb) {
-        exec.execute(() -> {
-            try {
-                String out = shell("pkg upgrade -y opencode 2>&1 || (curl -fsSL https://hope2333.github.io/repo/install.sh | sh -s -- --install opencode) 2>&1 || (npm install -g @opencode/cli@latest || npm install -g opencode-ai) 2>&1",
-                    true, true).output.trim();
-                restartServer();
-                notifier.progressDone("OpenCode updated", "New version installed; local server restarted.");
-                post(cb, out + "\n\nOpenCode updated and server restarted.", null);
-            } catch (Exception e) { post(cb, null, e); }
-        });
+        downloadFromGitHub(null, cb);
     }
 
     /** Restart the local server so newly saved provider keys are applied. */
@@ -986,12 +1196,6 @@ public class SlyOpenCodeManager {
                 post(cb, "Connected!", null);
             } catch (Exception e) { post(cb, null, e); }
         });
-    }
-
-    private void restartServer() {
-        try { if (serverProcess != null) serverProcess.destroy(); } catch (Exception ignored) {}
-        serverProcess = null;
-        try { ensureServerRunning(); } catch (Exception ignored) {}
     }
 
     public void buildApk(String projectDir, Callback<String> cb) {

@@ -172,7 +172,7 @@ public class SlyMainActivity extends AppCompatActivity {
         attach.setOnClickListener(v -> tapAnd(v, this::pickFile));
         setupButton.setOnClickListener(v -> tapAnd(v, this::startSetupFlow));
         retryButton.setOnClickListener(v -> tapAnd(v, this::startSetupFlow));
-        manualDownloadButton.setOnClickListener(v -> tapAnd(v, this::showManualDownloadSheet));
+        manualDownloadButton.setOnClickListener(v -> tapAnd(v, this::startGitHubDownload));
         startChatting.setOnClickListener(v -> tapAnd(v, this::enterChat));
         drawerNewChat.setOnClickListener(v -> { drawer.closeDrawers(); startNewChat(); });
         drawerSettings.setOnClickListener(v -> { drawer.closeDrawers(); tap(v); startActivity(new Intent(this, SlySettingsActivity.class)); });
@@ -282,7 +282,7 @@ public class SlyMainActivity extends AppCompatActivity {
         else {
             setupError.setVisibility(View.GONE);
             retryButton.setVisibility(View.GONE);
-            manualDownloadButton.setVisibility(View.GONE);
+            manualDownloadButton.setVisibility(View.VISIBLE);
             setupButton.setVisibility(View.VISIBLE);
             setupProgress.setProgress(0);
             stepPill.setText("Ready when you are");
@@ -326,30 +326,50 @@ public class SlyMainActivity extends AppCompatActivity {
         }
         prefs.setTermsAccepted(true);
         requestAllFilesAccess();
+        beginSetup(false);
+    }
+
+    private void startGitHubDownload() {
+        if (!termsCheckbox.isChecked()) {
+            toast("Please accept the Terms of Service & Privacy Notice first.");
+            return;
+        }
+        prefs.setTermsAccepted(true);
+        requestAllFilesAccess();
+        beginSetup(true);
+    }
+
+    private void beginSetup(boolean forceGitHubDownload) {
         setupButton.setVisibility(View.GONE);
         retryButton.setVisibility(View.GONE);
         manualDownloadButton.setVisibility(View.GONE);
         setupError.setVisibility(View.GONE);
         setupProgress.setProgress(0);
-        stepPill.setText("Setting up Linux core...");
-        manager.setup((stage, percent, message) -> onSetupProgress(stage, percent, message), (msg, err) -> {
+        stepPill.setText(forceGitHubDownload ? "Downloading OpenCode from GitHub..." : "Setting up Linux core...");
+        SlyOpenCodeManager.ProgressCallback progress =
+            (stage, percent, message) -> onSetupProgress(stage, percent, message);
+        SlyOpenCodeManager.Callback<String> callback = (msg, err) -> {
             if (err != null) {
                 String human = err.getMessage() == null ? "Setup failed. Please retry." : err.getMessage();
                 setupError.setVisibility(View.VISIBLE);
                 setupError.setText(human);
                 stepPill.setText("Setup needs another try");
                 retryButton.setVisibility(View.VISIBLE);
-                manualDownloadButton.setVisibility(human.contains("OpenCode could not be installed") ? View.VISIBLE : View.GONE);
+                manualDownloadButton.setVisibility(View.VISIBLE);
                 toast("Setup failed — tap Retry");
             } else {
                 showWelcome();
             }
-        });
+        };
+        if (forceGitHubDownload) manager.downloadFromGitHub(progress, callback);
+        else manager.setup(progress, callback);
     }
 
     private void onSetupProgress(int stage, int percent, String message) {
         setupProgress.setProgress(percent);
-        if (!lastStageLabel.isEmpty() && stage > 1)
+        if (message.startsWith("Downloading "))
+            stepPill.setText(message);
+        else if (!lastStageLabel.isEmpty() && stage > 1)
             stepPill.setText("✓ " + lastStageLabel);
         else stepPill.setText(message);
         lastStageLabel = message;

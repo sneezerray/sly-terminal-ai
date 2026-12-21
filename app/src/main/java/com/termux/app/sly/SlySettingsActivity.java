@@ -6,9 +6,12 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -19,6 +22,12 @@ import com.termux.R;
 
 /** Expandable provider accordions, developer options, updates and legal info. */
 public class SlySettingsActivity extends AppCompatActivity {
+    private static final String[] DOWNLOAD_FACTS = {
+        "Android apps can run Linux binaries through the Android linker.",
+        "Git was created by Linus Torvalds in just 10 days.",
+        "OpenCode is installed directly from its latest GitHub release.",
+        "AArch64 is the 64-bit ARM architecture used by most Android phones."
+    };
 
     private static final int[] HEADERS = {
         R.id.prov_openai, R.id.prov_anthropic, R.id.prov_gemini, R.id.prov_openrouter,
@@ -42,7 +51,19 @@ public class SlySettingsActivity extends AppCompatActivity {
     private SlyOpenCodeManager manager;
     private AppUpdateChecker appUpdateChecker;
     private TextView providerStatus, updateStatus, appUpdateStatus;
+    private TextView downloadFact;
+    private ProgressBar opencodeProgress;
+    private Button downloadGithub;
     private Switch showTerminal;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private int downloadFactIndex;
+    private final Runnable downloadFactRotator = new Runnable() {
+        @Override public void run() {
+            if (downloadFact == null || downloadFact.getVisibility() != View.VISIBLE) return;
+            downloadFact.setText(DOWNLOAD_FACTS[downloadFactIndex++ % DOWNLOAD_FACTS.length]);
+            handler.postDelayed(this, 4000);
+        }
+    };
 
     private EditText openai, anthropic, gemini, openrouter, deepseek, groq, xai, mistral;
     private EditText customUrl, customModel, customKey;
@@ -90,6 +111,9 @@ public class SlySettingsActivity extends AppCompatActivity {
         Button clear = findViewById(R.id.sly_clear_keys);
         Button checkUpdates = findViewById(R.id.sly_check_updates);
         Button applyUpdate = findViewById(R.id.sly_apply_update);
+        downloadGithub = findViewById(R.id.sly_download_github);
+        opencodeProgress = findViewById(R.id.sly_opencode_progress);
+        downloadFact = findViewById(R.id.sly_download_fact);
         Button support = findViewById(R.id.sly_contact_support);
         Button terms = findViewById(R.id.sly_view_terms);
         Button checkAppUpdate = findViewById(R.id.sly_check_app_update);
@@ -98,6 +122,7 @@ public class SlySettingsActivity extends AppCompatActivity {
         clear.setOnClickListener(v -> clearKeys());
         checkUpdates.setOnClickListener(v -> checkUpdates());
         applyUpdate.setOnClickListener(v -> applyUpdate());
+        downloadGithub.setOnClickListener(v -> downloadFromGitHub());
         support.setOnClickListener(v -> contactSupport());
         terms.setOnClickListener(v -> showTerms());
         checkAppUpdate.setOnClickListener(v -> checkAppUpdate());
@@ -113,6 +138,38 @@ public class SlySettingsActivity extends AppCompatActivity {
     @Override protected void onPause() {
         AppUpdateChecker.setForeground(false);
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        handler.removeCallbacks(downloadFactRotator);
+        super.onDestroy();
+    }
+
+    private void downloadFromGitHub() {
+        downloadGithub.setEnabled(false);
+        opencodeProgress.setVisibility(View.VISIBLE);
+        opencodeProgress.setProgress(0);
+        downloadFact.setVisibility(View.VISIBLE);
+        downloadFactIndex = 0;
+        handler.removeCallbacks(downloadFactRotator);
+        handler.post(downloadFactRotator);
+        updateStatus.setText("Finding the latest aarch64 release on GitHub...");
+        manager.downloadFromGitHub((stage, percent, message) -> {
+            opencodeProgress.setProgress(percent);
+            updateStatus.setText(message);
+        }, (message, error) -> {
+            downloadGithub.setEnabled(true);
+            handler.removeCallbacks(downloadFactRotator);
+            downloadFact.setVisibility(View.GONE);
+            if (error != null) {
+                updateStatus.setText("GitHub download failed: " +
+                    (error.getMessage() == null ? "Unknown error" : error.getMessage()));
+            } else {
+                opencodeProgress.setProgress(100);
+                updateStatus.setText(message);
+                toast("OpenCode downloaded and configured.");
+            }
+        });
     }
 
     private void checkAppUpdate() {
