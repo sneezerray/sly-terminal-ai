@@ -24,6 +24,8 @@ public class SlyPrefs {
     private static final String KEY_SETUP_DONE = "setup_done";
     private static final String KEY_SERVER_PASSWORD = "server_password";
     private static final String KEY_LAST_MODEL = "last_model";
+    private static final String KEY_SELECTED_PROVIDER_ID = "selected_provider_id";
+    private static final String KEY_SELECTED_MODEL_ID = "selected_model_id";
     private static final String KEY_OPENCODE_VERSION = "opencode_version";
     private static final String KEY_SHOW_TERMINAL = "show_terminal";
     private static final String KEY_WELCOME_SHOWN = "welcome_shown";
@@ -95,8 +97,44 @@ public class SlyPrefs {
     public String getServerPassword() { return prefs.getString(KEY_SERVER_PASSWORD, null); }
     public void setServerPassword(String v) { prefs.edit().putString(KEY_SERVER_PASSWORD, v).apply(); }
 
-    public String getLastModel() { return prefs.getString(KEY_LAST_MODEL, ""); }
-    public void setLastModel(String v) { prefs.edit().putString(KEY_LAST_MODEL, v).apply(); }
+    public String getLastModel() {
+        String providerId = getSelectedProviderId();
+        String modelId = getSelectedModelId();
+        return providerId.isEmpty() ? modelId : providerId + "/" + modelId;
+    }
+
+    public void setLastModel(String value) {
+        String model = value == null ? "" : value;
+        int slash = model.indexOf('/');
+        if (slash > 0) setSelectedModel(model.substring(0, slash), model.substring(slash + 1));
+        else setSelectedModel("", model);
+    }
+
+    public String getSelectedProviderId() {
+        String saved = prefs.getString(KEY_SELECTED_PROVIDER_ID, "");
+        if (saved != null && !saved.isEmpty()) return saved;
+        String legacy = prefs.getString(KEY_LAST_MODEL, "");
+        int slash = legacy == null ? -1 : legacy.indexOf('/');
+        return slash > 0 ? legacy.substring(0, slash) : "";
+    }
+
+    public String getSelectedModelId() {
+        String saved = prefs.getString(KEY_SELECTED_MODEL_ID, "");
+        if (saved != null && !saved.isEmpty()) return saved;
+        String legacy = prefs.getString(KEY_LAST_MODEL, "");
+        int slash = legacy == null ? -1 : legacy.indexOf('/');
+        return slash >= 0 ? legacy.substring(slash + 1) : (legacy == null ? "" : legacy);
+    }
+
+    public void setSelectedModel(String providerId, String modelId) {
+        String provider = providerId == null ? "" : providerId;
+        String model = modelId == null ? "" : modelId;
+        prefs.edit()
+            .putString(KEY_SELECTED_PROVIDER_ID, provider)
+            .putString(KEY_SELECTED_MODEL_ID, model)
+            .putString(KEY_LAST_MODEL, provider.isEmpty() ? model : provider + "/" + model)
+            .apply();
+    }
 
     public String getOpenCodeVersion() { return prefs.getString(KEY_OPENCODE_VERSION, ""); }
     public void setOpenCodeVersion(String v) { prefs.edit().putString(KEY_OPENCODE_VERSION, v).apply(); }
