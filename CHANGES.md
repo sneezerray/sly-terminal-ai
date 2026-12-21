@@ -31,3 +31,9 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Fixed `usr/bin/bash: No such file or directory` by extracting the bundled Termux bootstrap via `TermuxInstaller.setupBootstrapIfNeeded()` before any shell call, with `bash` executability guards in all shell/server paths.
 - Fixed the All Files Access retry loop by prompting only once and only when `Environment.isExternalStorageManager()` is false.
 - Configured release workflows with `overwrite_files: true` so `v0.1.0` and `v0.1.0-beta` assets are replaced in place without new tags or version bumps.
+## v0.1.0 — exec permission fix (same version tag)
+
+- Lowered `targetSdkVersion` to 28 (upstream Termux GitHub/F-Droid target) while leaving `minSdkVersion 24` and `compileSdkVersion 36` unchanged, so Android 10+ no longer blocks `execve()` on `files/usr/bin/bash` with `error=13, Permission denied`.
+- After bootstrap extraction, recursively chmod `usr/bin/*`, `usr/libexec/*` and `usr/lib/*.so*` to 0700 before any binary is launched, with success/failure counts logged.
+- Before every shell/server launch, `usr/bin/bash.canExecute()` is rechecked; if false, `usr/bin/*` is chmodded again and the result is written to `~/.sly/setup.log`.
+- Rebuilt and overwritten both `v0.1.0` and `v0.1.0-beta` release assets in place with `overwrite_files: true`; no new tag or version bump.
