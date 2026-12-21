@@ -97,10 +97,11 @@ public class SlyMainActivity extends AppCompatActivity {
     private View updateBanner;
     private String currentSessionId = null;
     private final List<SlyOpenCodeManager.ModelInfo> models = new ArrayList<>();
-    private final List<String[]> history = new ArrayList<>();
+    private final List<SlyPrefs.ChatSession> history = new ArrayList<>();
     private String selectedModel = "";
     private boolean animatingOnboarding = false;
     private boolean serverCheckStarted = false;
+    private boolean startupRestorePending = true;
     private int factIndex = 0;
     private String lastStageLabel = "";
 
@@ -193,9 +194,12 @@ public class SlyMainActivity extends AppCompatActivity {
 
         historyList.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= 0 && position < history.size()) {
-                currentSessionId = history.get(position)[0];
-                drawer.closeDrawers();
-                toast("Opened: " + history.get(position)[1]);
+                resumeSession(history.get(position));
+            }
+        });
+        drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override public void onDrawerOpened(@NonNull View drawerView) {
+                if (prefs.isSetupDone()) loadHistory();
             }
         });
 
@@ -408,7 +412,6 @@ public class SlyMainActivity extends AppCompatActivity {
         updateModelLabel();
         terminalDrawerButton.setVisibility(prefs.isShowTerminal() ? View.VISIBLE : View.GONE);
         detectProject();
-        loadHistory();
         loadModelsQuietly();
         ensureServerQuietly();
     }
@@ -418,7 +421,13 @@ public class SlyMainActivity extends AppCompatActivity {
         serverCheckStarted = true;
         manager.ensureServer((msg, err) -> {
             serverCheckStarted = false;
-            if (err == null) toast(getString(R.string.sly_connected));
+            if (err == null) {
+                loadHistory();
+                toast(getString(R.string.sly_connected));
+            } else {
+                startupRestorePending = false;
+                toast("OpenCode could not start: " + friendly(err));
+            }
         });
     }
 
@@ -436,13 +445,60 @@ public class SlyMainActivity extends AppCompatActivity {
     }
 
     private void startNewChat() {
-        currentSessionId = null;
-        adapter.clear();
-        updateEmptyState();
-        manager.createSession("SLY chat", (id, err) -> {
-            if (err == null && id != null && !id.isEmpty()) {
+        if (!prefs.isSetupDone()) { toast("Finish setup first."); return; }
+        manager.ensureServer((msg, serverError) -> {
+            if (serverError != null) {
+                toast("OpenCode could not start: " + friendly(serverError));
+                return;
+            }
+            manager.createSession("New chat", (id, err) -> {
+                if (err != null || id == null || id.isEmpty()) {
+                    toast("Could not create a chat: " + (err == null ? "OpenCode returned no session ID." : friendly(err)));
+                    return;
+                }
                 currentSessionId = id;
+                prefs.recordSession(id, "New chat", System.currentTimeMillis());
+                prefs.setLastActiveSessionId(id);
+                adapter.clear();
+                updateEmptyState();
                 loadHistory();
+            });
+        });
+    }
+
+    private void resumeSession(SlyPrefs.ChatSession session) {
+        drawer.closeDrawers();
+        manager.ensureServer((msg, err) -> {
+            if (err != null) {
+                toast("OpenCode could not start: " + friendly(err));
+                return;
+            }
+            currentSessionId = session.sessionId;
+            prefs.setLastActiveSessionId(session.sessionId);
+            loadSessionMessages(session.sessionId, true);
+        });
+    }
+
+    private void loadSessionMessages(String sessionId, boolean showOpenedToast) {
+        manager.getSessionMessages(sessionId, (messages, err) -> {
+            if (err != null) {
+                toast("Could not resume chat: " + friendly(err));
+                return;
+            }
+            if (!sessionId.equals(currentSessionId)) return;
+            adapter.clear();
+            for (SlyOpenCodeManager.ChatMessage message : messages)
+                adapter.add(new SlyMessageAdapter.Msg(message.role, message.text));
+            updateEmptyState();
+            scrollToBottom();
+            detectProject();
+            if (showOpenedToast) {
+                for (SlyPrefs.ChatSession item : history) {
+                    if (sessionId.equals(item.sessionId)) {
+                        toast("Opened: " + item.title);
+                        break;
+                    }
+                }
             }
         });
     }
@@ -463,18 +519,41 @@ public class SlyMainActivity extends AppCompatActivity {
         animateTyping(typingIndex);
         scrollToBottom();
 
-        Runnable send = () -> manager.sendPrompt(currentSessionId, promptText, selectedModel, (reply, err) -> {
-            String answer = err != null ? ("Error: " + friendly(err)) :
-                (reply == null || reply.isEmpty() ? "(No response)" : reply);
-            adapter.replaceLast("assistant", "");
-            streamAnswer(typingIndex, answer);
-            detectProject();
-        });
+        Runnable send = () -> {
+            final String sessionId = currentSessionId;
+            if (sessionId == null || sessionId.isEmpty()) {
+                adapter.replaceLast("assistant", "Error: Could not create a chat session.");
+                return;
+            }
+            prefs.recordFirstMessage(sessionId, promptText);
+            prefs.setLastActiveSessionId(sessionId);
+            manager.sendPrompt(sessionId, promptText, selectedModel, (reply, err) -> {
+                String answer = err != null ? ("Error: " + friendly(err)) :
+                    (reply == null || reply.isEmpty() ? "(No response)" : reply);
+                prefs.recordSession(sessionId, null, System.currentTimeMillis());
+                adapter.replaceLast("assistant", "");
+                streamAnswer(typingIndex, answer);
+                loadHistory();
+                detectProject();
+            });
+        };
 
         if (currentSessionId == null || currentSessionId.isEmpty()) {
-            manager.createSession("SLY chat", (id, err) -> {
-                if (err == null && id != null) currentSessionId = id;
-                send.run();
+            manager.ensureServer((msg, serverError) -> {
+                if (serverError != null) {
+                    adapter.replaceLast("assistant", "Error: " + friendly(serverError));
+                    return;
+                }
+                manager.createSession("New chat", (id, err) -> {
+                    if (err != null || id == null || id.isEmpty()) {
+                        adapter.replaceLast("assistant", "Error: " +
+                            (err == null ? "Could not create a chat session." : friendly(err)));
+                        return;
+                    }
+                    currentSessionId = id;
+                    prefs.recordSession(id, "New chat", System.currentTimeMillis());
+                    send.run();
+                });
             });
         } else send.run();
     }
@@ -746,11 +825,29 @@ public class SlyMainActivity extends AppCompatActivity {
     private void loadHistory() {
         manager.getSessions((list, err) -> {
             if (err != null || list == null) return;
+            prefs.mergeServerSessions(list);
             history.clear();
-            history.addAll(list);
+            history.addAll(prefs.getChatSessions());
             List<String> titles = new ArrayList<>();
-            for (String[] s : history) titles.add(s[1] == null || s[1].isEmpty() ? "Untitled chat" : s[1]);
+            for (SlyPrefs.ChatSession session : history)
+                titles.add(session.title == null || session.title.isEmpty() ? "Untitled chat" : session.title);
             historyList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, titles));
+
+            if (startupRestorePending) {
+                startupRestorePending = false;
+                String lastActiveId = prefs.getLastActiveSessionId();
+                for (SlyPrefs.ChatSession session : history) {
+                    if (session.sessionId.equals(lastActiveId)) {
+                        currentSessionId = session.sessionId;
+                        loadSessionMessages(session.sessionId, false);
+                        return;
+                    }
+                }
+                if (!lastActiveId.isEmpty()) prefs.setLastActiveSessionId("");
+                currentSessionId = null;
+                adapter.clear();
+                updateEmptyState();
+            }
         });
     }
 
