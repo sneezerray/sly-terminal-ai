@@ -274,4 +274,11 @@
     <string name="sly_connected">Connected!</string>
     <string name="sly_copied">Copied!</string>
     <string name="sly_show_terminal">Show Terminal</string>
+
+    <!-- SLY app self-update -->
+    <string name="sly_check_app_update">Check for App Updates</string>
+    <string name="sly_app_update_status">Check for a newer SLY APK on GitHub.</string>
+    <string name="sly_update_available">SLY update available</string>
+    <string name="sly_download_install">Download &amp; Install</string>
+    <string name="sly_update_banner">SLY update available — tap to install</string>
 </resources>
