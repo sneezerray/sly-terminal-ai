@@ -4,6 +4,7 @@ import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -18,7 +19,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
+import android.view.Gravity;
 import android.view.View;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -28,6 +34,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -39,6 +46,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
@@ -56,6 +64,7 @@ public class SlyMainActivity extends AppCompatActivity {
     private static final int REQ_NOTIFICATIONS = 1001;
     private static final int REQ_STORAGE = 1002;
     private static final int REQ_ATTACH = 1003;
+    private static final int REQ_OPENCODE_IMPORT = 1004;
 
     private static final String[] FACTS = {
         "Did you know? The first computer bug was an actual moth found in 1947.",
@@ -78,7 +87,7 @@ public class SlyMainActivity extends AppCompatActivity {
     private SlyMessageAdapter adapter;
     private ListView historyList;
     private CheckBox termsCheckbox;
-    private Button retryButton, setupButton;
+    private Button retryButton, setupButton, manualDownloadButton;
     private View buildApkButton;
     private String attachedName = "";
 
@@ -133,6 +142,7 @@ public class SlyMainActivity extends AppCompatActivity {
         historyList = findViewById(R.id.sly_history_list);
         termsCheckbox = findViewById(R.id.sly_terms_checkbox);
         retryButton = findViewById(R.id.sly_btn_retry);
+        manualDownloadButton = findViewById(R.id.sly_btn_manual_download);
         setupButton = findViewById(R.id.sly_btn_setup);
         buildApkButton = findViewById(R.id.sly_btn_build_apk);
         terminalDrawerButton = findViewById(R.id.sly_drawer_terminal);
@@ -163,6 +173,7 @@ public class SlyMainActivity extends AppCompatActivity {
         attach.setOnClickListener(v -> tapAnd(v, this::pickFile));
         setupButton.setOnClickListener(v -> tapAnd(v, this::startSetupFlow));
         retryButton.setOnClickListener(v -> tapAnd(v, this::startSetupFlow));
+        manualDownloadButton.setOnClickListener(v -> tapAnd(v, this::showManualDownloadSheet));
         startChatting.setOnClickListener(v -> tapAnd(v, this::enterChat));
         drawerNewChat.setOnClickListener(v -> { drawer.closeDrawers(); startNewChat(); });
         drawerSettings.setOnClickListener(v -> { drawer.closeDrawers(); tap(v); startActivity(new Intent(this, SlySettingsActivity.class)); });
@@ -272,6 +283,7 @@ public class SlyMainActivity extends AppCompatActivity {
         else {
             setupError.setVisibility(View.GONE);
             retryButton.setVisibility(View.GONE);
+            manualDownloadButton.setVisibility(View.GONE);
             setupButton.setVisibility(View.VISIBLE);
             setupProgress.setProgress(0);
             stepPill.setText("Ready when you are");
@@ -317,6 +329,7 @@ public class SlyMainActivity extends AppCompatActivity {
         requestAllFilesAccess();
         setupButton.setVisibility(View.GONE);
         retryButton.setVisibility(View.GONE);
+        manualDownloadButton.setVisibility(View.GONE);
         setupError.setVisibility(View.GONE);
         setupProgress.setProgress(0);
         stepPill.setText("Setting up Linux core...");
@@ -327,6 +340,7 @@ public class SlyMainActivity extends AppCompatActivity {
                 setupError.setText(human);
                 stepPill.setText("Setup needs another try");
                 retryButton.setVisibility(View.VISIBLE);
+                manualDownloadButton.setVisibility(human.contains("OpenCode could not be installed") ? View.VISIBLE : View.GONE);
                 toast("Setup failed — tap Retry");
             } else {
                 showWelcome();
@@ -498,6 +512,10 @@ public class SlyMainActivity extends AppCompatActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_OPENCODE_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            importOpenCodeArchive(data.getData());
+            return;
+        }
         if (requestCode == REQ_ATTACH && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             String name = uri.getLastPathSegment();
@@ -505,6 +523,156 @@ public class SlyMainActivity extends AppCompatActivity {
             input.setHint("Add a note for " + attachedName + "...");
             toast("Attached: " + attachedName);
         }
+    }
+
+    private void showManualDownloadSheet() {
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(24);
+        content.setPadding(pad, dp(18), pad, dp(28));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(Color.rgb(24, 35, 45));
+        background.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24), 0, 0, 0, 0});
+        background.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+        content.setBackground(background);
+
+        TextView title = new TextView(this);
+        title.setText("Install OpenCode manually");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(20);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        content.addView(title);
+
+        TextView instructions = new TextView(this);
+        instructions.setText("1. Download the latest Android aarch64 OpenCode file in your browser.\n" +
+            "2. Tap “Select File” below — SLY will install and configure everything automatically.");
+        instructions.setTextColor(Color.rgb(205, 218, 226));
+        instructions.setTextSize(14);
+        instructions.setLineSpacing(dp(4), 1f);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        textParams.topMargin = dp(12);
+        content.addView(instructions, textParams);
+
+        Button hopeLink = sheetButton("Hope2333 latest · aarch64 .deb / .tar.xz");
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(16);
+        content.addView(hopeLink, buttonParams);
+        hopeLink.setOnClickListener(v -> openReleasePage(dialog,
+            "https://github.com/Hope2333/opencode-termux/releases/latest"));
+
+        Button fallbackLink = sheetButton("Fallback mirror · Android ZIP / .deb");
+        buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(8);
+        content.addView(fallbackLink, buttonParams);
+        fallbackLink.setOnClickListener(v -> openReleasePage(dialog,
+            "https://github.com/guysoft/opencode-termux/releases/latest"));
+
+        Button selectFile = sheetButton("Select Downloaded File");
+        selectFile.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(28, 153, 143)));
+        buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(16);
+        content.addView(selectFile, buttonParams);
+        selectFile.setOnClickListener(v -> {
+            dialog.dismiss();
+            launchOpenCodePicker();
+        });
+
+        Button logToggle = sheetButton("View setup.log");
+        buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(8);
+        content.addView(logToggle, buttonParams);
+
+        ScrollView logScroll = new ScrollView(this);
+        TextView logText = new TextView(this);
+        logText.setTextColor(Color.rgb(205, 218, 226));
+        logText.setTextSize(11);
+        logText.setTextIsSelectable(true);
+        logText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        logScroll.addView(logText);
+        logScroll.setVisibility(View.GONE);
+        LinearLayout.LayoutParams logParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(180));
+        logParams.topMargin = dp(8);
+        content.addView(logScroll, logParams);
+        logToggle.setOnClickListener(v -> {
+            boolean show = logScroll.getVisibility() != View.VISIBLE;
+            if (show) logText.setText(manager.readSetupLog());
+            logScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+            logToggle.setText(show ? "Hide setup.log" : "View setup.log");
+        });
+
+        dialog.setContentView(content);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setGravity(Gravity.BOTTOM);
+        }
+    }
+
+    private Button sheetButton(String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        return button;
+    }
+
+    private void openReleasePage(Dialog dialog, String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            dialog.dismiss();
+        } catch (ActivityNotFoundException e) {
+            toast("No browser available to open the release page.");
+        }
+    }
+
+    private void launchOpenCodePicker() {
+        try {
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.setType("*/*");
+            picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/zip", "application/x-xz", "application/x-tar",
+                "application/gzip", "application/vnd.debian.binary-package", "application/octet-stream"
+            });
+            startActivityForResult(picker, REQ_OPENCODE_IMPORT);
+        } catch (ActivityNotFoundException e) {
+            toast("No system file picker is available.");
+        }
+    }
+
+    private void importOpenCodeArchive(Uri uri) {
+        setupButton.setVisibility(View.GONE);
+        retryButton.setVisibility(View.GONE);
+        manualDownloadButton.setVisibility(View.GONE);
+        setupError.setVisibility(View.GONE);
+        setupProgress.setProgress(68);
+        stepPill.setText("Preparing downloaded OpenCode...");
+        lastStageLabel = "";
+        manager.importOpenCodeArchive(uri, this::onSetupProgress, (message, error) -> {
+            if (error != null) {
+                setupError.setText(error.getMessage() == null ? "Could not import that file." : error.getMessage());
+                setupError.setVisibility(View.VISIBLE);
+                stepPill.setText("Setup needs another try");
+                retryButton.setVisibility(View.VISIBLE);
+                manualDownloadButton.setVisibility(View.VISIBLE);
+                toast("OpenCode import failed — check setup.log");
+            } else {
+                showWelcome();
+            }
+        });
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void updateModelLabel() {

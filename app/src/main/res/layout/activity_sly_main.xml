@@ -144,6 +144,16 @@
                 android:text="@string/sly_retry"
                 android:textAllCaps="false"
                 android:visibility="gone" />
+
+            <Button
+                android:id="@+id/sly_btn_manual_download"
+                style="@style/SLY.Button.Outlined"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Download Manually (Latest)"
+                android:textAllCaps="false"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Grand welcome -->

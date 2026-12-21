@@ -2,9 +2,12 @@ package com.termux.app.sly;
 
 import android.app.Activity;
 import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.system.Os;
+import android.provider.OpenableColumns;
 
 import com.termux.app.TermuxInstaller;
 import com.termux.shared.logger.Logger;
@@ -15,19 +18,27 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import okhttp3.Credentials;
 import okhttp3.MediaType;
@@ -156,6 +167,256 @@ public class SlyOpenCodeManager {
 
     public void setup(ProgressCallback progress, Callback<String> cb) {
         runSetup(progress, cb, true);
+    }
+
+    public void importOpenCodeArchive(Uri uri, ProgressCallback progress, Callback<String> cb) {
+        exec.execute(() -> {
+            File archive = null;
+            File staging = null;
+            try {
+                if (!bashReady()) throw new RuntimeException("Linux core is not ready yet. Run Retry Setup first.");
+                String displayName = archiveDisplayName(uri);
+                String lowerName = displayName.toLowerCase(Locale.US);
+                String extension;
+                if (lowerName.endsWith(".zip")) extension = ".zip";
+                else if (lowerName.endsWith(".tar.xz")) extension = ".tar.xz";
+                else if (lowerName.endsWith(".tar.gz")) extension = ".tar.gz";
+                else if (lowerName.endsWith(".deb")) extension = ".deb";
+                else throw new RuntimeException("Choose a .zip, .tar.xz, .tar.gz, or .deb OpenCode file.");
+
+                File tempDir = new File(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+                if (!tempDir.exists() && !tempDir.mkdirs())
+                    throw new RuntimeException("Could not create " + tempDir.getAbsolutePath());
+                String id = UUID.randomUUID().toString();
+                archive = new File(tempDir, "opencode-import-" + id + extension);
+                staging = new File(tempDir, "opencode-staging-" + id);
+                if (!staging.mkdirs()) throw new RuntimeException("Could not create temporary extraction folder.");
+
+                report(progress, 2, 68, "Copying downloaded OpenCode file...");
+                appendLog("Importing manual OpenCode archive: " + displayName);
+                copyUriToFile(uri, archive);
+
+                report(progress, 2, 70, "Extracting OpenCode...");
+                if (extension.equals(".zip")) extractZipCandidates(archive, staging);
+                else extractTarArchive(archive, staging, extension.equals(".deb"));
+                if (!archive.delete()) appendLog("WARNING: could not delete imported archive immediately: " + archive);
+                archive = null;
+
+                installExtractedFiles(staging);
+                report(progress, 2, 72, "Verifying OpenCode...");
+                String version = openCodeVersion();
+                if (version.isEmpty())
+                    throw new RuntimeException("The selected file did not install a working OpenCode binary. See setup.log.");
+                prefs.setOpenCodeVersion(version);
+                appendLog("Imported OpenCode version verified: " + version);
+
+                report(progress, 3, 74, "Configuring your AI workspace...");
+                ensureConfigFiles();
+                report(progress, 3, 84, "Starting local AI server...");
+                stopServerProcess();
+                startServer();
+                report(progress, 3, 94, "Waiting for the local server...");
+                if (!waitForServer(HEALTH_TIMEOUT_SECONDS)) {
+                    String tail = tailLog(600);
+                    throw new RuntimeException("OpenCode server did not become ready on " + BASE_URL +
+                        " within " + HEALTH_TIMEOUT_SECONDS + " seconds." + (tail.isEmpty() ? "" : "\n" + tail));
+                }
+
+                report(progress, 4, 100, "Everything is ready");
+                prefs.setSetupDone(true);
+                notifier.progressDone("SLY is ready!", "OpenCode installed and local server running.");
+                appendLog("=== Manual OpenCode setup completed ===");
+                post(cb, "OpenCode ready. Version " + version + ". Local server: " + BASE_URL, null);
+            } catch (Exception e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "manual OpenCode import failed", e);
+                notifier.cancelProgress();
+                appendLog("MANUAL IMPORT FAILED: " + e.getMessage());
+                String msg = e.getMessage() == null ? "Could not import that OpenCode file." : e.getMessage();
+                post(cb, null, new RuntimeException(msg));
+            } finally {
+                if (archive != null && archive.exists() && !archive.delete())
+                    appendLog("WARNING: could not remove temporary archive: " + archive);
+                if (staging != null) deleteTree(staging, staging, new HashSet<>());
+            }
+        });
+    }
+
+    public String readSetupLog() {
+        String log = tailLog(12000);
+        return log.isEmpty() ? "No setup log is available yet." : log;
+    }
+
+    private String archiveDisplayName(Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+            new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) return cursor.getString(column);
+            }
+        } catch (Exception e) {
+            appendLog("Could not read imported filename: " + e.getMessage());
+        }
+        String path = uri.getLastPathSegment();
+        return path == null ? "" : path;
+    }
+
+    private void copyUriToFile(Uri uri, File destination) throws Exception {
+        InputStream input = context.getContentResolver().openInputStream(uri);
+        if (input == null) throw new RuntimeException("Could not open the selected download.");
+        try (InputStream source = input; OutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = source.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
+    }
+
+    private void extractZipCandidates(File archive, File staging) throws Exception {
+        boolean found = false;
+        try (ZipInputStream zip = new ZipInputStream(new FileInputStream(archive))) {
+            ZipEntry entry;
+            byte[] buffer = new byte[32768];
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                String name = new File(entry.getName()).getName();
+                if (!isInstallableArchiveEntry(name)) continue;
+                File target = new File(staging, name);
+                try (OutputStream output = new FileOutputStream(target)) {
+                    int count;
+                    while ((count = zip.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                found = true;
+            }
+        }
+        if (!found) throw new RuntimeException("The ZIP does not contain OpenCode executables or libraries.");
+    }
+
+    private void extractTarArchive(File archive, File staging, boolean deb) throws Exception {
+        String archivePath = shellQuote(archive.getAbsolutePath());
+        String stagingPath = shellQuote(staging.getAbsolutePath());
+        if (deb) {
+            String command = "if command -v dpkg-deb >/dev/null 2>&1; then " +
+                "dpkg-deb -x " + archivePath + " " + stagingPath + "; else " +
+                "mkdir -p " + stagingPath + "/ar && cd " + stagingPath + "/ar && ar x " + archivePath + " && " +
+                "for data in data.tar data.tar.gz data.tar.xz data.tar.zst; do " +
+                "if [ -f \"$data\" ]; then tar -xf \"$data\" -C " + stagingPath + " && exit 0; fi; done; " +
+                "echo 'No supported data archive found in Debian package' >&2; exit 1; fi";
+            shell(command, false, true);
+            return;
+        }
+
+        ShellResult listing = shell("tar -tf " + archivePath, false, false);
+        if (listing.code != 0) throw new RuntimeException("Could not read the selected tar archive.");
+        for (String entry : listing.output.split("\\r?\\n")) {
+            String normalized = entry.replace('\\', '/');
+            if (normalized.startsWith("/") || hasParentTraversal(normalized))
+                throw new RuntimeException("The tar archive contains an unsafe file path.");
+        }
+        ShellResult verbose = shell("tar -tvf " + archivePath, false, false);
+        if (verbose.code != 0) throw new RuntimeException("Could not inspect the selected tar archive.");
+        for (String entry : verbose.output.split("\\r?\\n")) {
+            if (!entry.isEmpty() && (entry.charAt(0) == 'l' || entry.charAt(0) == 'h'))
+                throw new RuntimeException("The tar archive contains unsupported links.");
+        }
+        shell("tar -xf " + archivePath + " -C " + stagingPath, false, true);
+    }
+
+    private static boolean hasParentTraversal(String path) {
+        for (String part : path.split("/")) if (part.equals("..")) return true;
+        return false;
+    }
+
+    private static boolean isInstallableArchiveEntry(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        return lower.equals("opencode") || lower.equals("opencode.bin") || lower.contains(".so");
+    }
+
+    private void installExtractedFiles(File staging) throws Exception {
+        List<File> candidates = new ArrayList<>();
+        collectInstallableFiles(staging, staging, new HashSet<>(), candidates);
+        boolean executableFound = false;
+        for (File source : candidates) {
+            String name = source.getName();
+            File target;
+            if (name.equalsIgnoreCase("opencode")) {
+                target = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "opencode");
+                executableFound = true;
+            } else if (name.equalsIgnoreCase("opencode.bin")) {
+                target = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH, "libexec/opencode/opencode.bin");
+            } else {
+                target = new File(TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH, name);
+            }
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs())
+                throw new RuntimeException("Could not create " + parent.getAbsolutePath());
+            copyFile(source, target);
+            if (name.equalsIgnoreCase("opencode") || name.equalsIgnoreCase("opencode.bin")) {
+                try {
+                    Os.chmod(target.getAbsolutePath(), 0755);
+                } catch (Exception e) {
+                    if (!target.setExecutable(true, false))
+                        throw new RuntimeException("Could not make " + name + " executable.", e);
+                }
+            }
+        }
+        if (!executableFound) throw new RuntimeException("The selected archive does not contain an opencode executable.");
+    }
+
+    private void collectInstallableFiles(File root, File directory, Set<String> visited, List<File> found) throws Exception {
+        String rootPath = root.getCanonicalPath();
+        File[] children = directory.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            File canonical = child.getCanonicalFile();
+            String path = canonical.getPath();
+            if (!path.equals(rootPath) && !path.startsWith(rootPath + File.separator)) continue;
+            if (!visited.add(path)) continue;
+            if (canonical.isDirectory()) collectInstallableFiles(root, canonical, visited, found);
+            else if (canonical.isFile() && isInstallableArchiveEntry(canonical.getName())) found.add(canonical);
+        }
+    }
+
+    private static void copyFile(File source, File destination) throws Exception {
+        try (InputStream input = new FileInputStream(source); OutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
+    }
+
+    private static void deleteTree(File file, File root, Set<String> visited) {
+        try {
+            String rootPath = root.getCanonicalPath();
+            String path = file.getCanonicalPath();
+            if (!path.equals(rootPath) && !path.startsWith(rootPath + File.separator)) {
+                file.delete();
+                return;
+            }
+            if (!visited.add(path)) {
+                file.delete();
+                return;
+            }
+            if (file.isDirectory()) {
+                File[] children = file.listFiles();
+                if (children != null) for (File child : children) deleteTree(child, root, visited);
+            }
+            file.delete();
+        } catch (Exception ignored) {
+            file.delete();
+        }
+    }
+
+    private synchronized void stopServerProcess() {
+        if (serverProcess != null) {
+            Process previous = serverProcess;
+            serverProcess = null;
+            try {
+                previous.destroy();
+                if (!previous.waitFor(3, TimeUnit.SECONDS)) previous.destroyForcibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                previous.destroyForcibly();
+            } catch (Exception ignored) {}
+        }
     }
 
     private void runSetup(ProgressCallback progress, Callback<String> cb, boolean allowBootstrap) {
