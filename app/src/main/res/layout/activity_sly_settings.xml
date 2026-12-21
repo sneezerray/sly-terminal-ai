@@ -10,89 +10,166 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-            <ImageView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:src="@drawable/sly_logo_mark" />
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingStart="12dp">
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="SLY Settings"
-                    android:textColor="@color/sly_text"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="API keys, updates, legal &amp; support"
-                    android:textColor="@color/sly_text_secondary" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@mipmap/ic_launcher" android:contentDescription="SLY" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="12dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SLY Settings" android:textColor="@color/sly_text" android:textSize="22sp" android:textStyle="bold" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Providers, updates, developer &amp; legal" android:textColor="@color/sly_text_secondary" android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="API Keys &amp; Providers"
-            android:textColor="@color/sly_highlight"
-            android:textStyle="bold"
-            android:layout_marginTop="20dp"
-            android:layout_marginBottom="8dp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="API Keys &amp; Providers"
+            android:textColor="@color/sly_accent2" android:textStyle="bold" android:textSize="15sp" android:layout_marginTop="20dp" android:layout_marginBottom="4dp" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/sly_card_bg"
-            android:padding="14dp">
+        <LinearLayout android:id="@+id/prov_openai" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_openai" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="OpenAI / ChatGPT" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_openai" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_openai" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="OPENAI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_anthropic" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_anthropic" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="Anthropic / Claude" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_anthropic" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_anthropic" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="ANTHROPIC_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_gemini" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_gemini" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="Google Gemini" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_gemini" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_gemini" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="GEMINI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_openrouter" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_openrouter" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="OpenRouter" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_openrouter" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_openrouter" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="OPENROUTER_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_deepseek" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_deepseek" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="DeepSeek" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_deepseek" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_deepseek" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="DEEPSEEK_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_groq" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_groq" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="Groq" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_groq" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_groq" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="GROQ_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_xai" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_xai" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="xAI" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_xai" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_xai" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="XAI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_mistral" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_mistral" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="Mistral" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_mistral" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_mistral" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="MISTRAL_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/prov_custom" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/sly_card_bg"
+            android:padding="14dp" android:layout_marginTop="8dp" android:clickable="true" android:focusable="true">
+            <View android:id="@+id/dot_custom" android:layout_width="9dp" android:layout_height="9dp" android:background="@drawable/sly_dot_gray" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp"
+                android:text="Custom OpenAI-Compatible Endpoint" android:textColor="@color/sly_text" android:textSize="15sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⌄"
+                android:textColor="@color/sly_accent2" android:textSize="18sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/content_custom" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp" android:visibility="gone">
+            <EditText android:id="@+id/key_custom_url" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="Base URL (https://api.example.com/v1)" android:inputType="textUri" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+            <EditText android:id="@+id/key_custom_model" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="Model ID" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+            <EditText android:id="@+id/key_custom_key" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="API Key (optional)" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="14dp">
+            <Button android:id="@+id/sly_save_keys" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Save &amp; Connect" android:textAllCaps="false" />
+            <Button android:id="@+id/sly_clear_keys" style="@style/SLY.Button.Outlined" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:text="Remove Keys" android:textAllCaps="false" />
+        </LinearLayout>
+        <TextView android:id="@+id/sly_provider_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Status: Not configured" android:textColor="@color/sly_text_secondary" android:layout_marginTop="10dp" />
 
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="OpenAI (ChatGPT) API key" android:textColor="@color/sly_text" />
-            <EditText android:id="@+id/key_openai" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="OPENAI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Anthropic (Claude) API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_anthropic" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="ANTHROPIC_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Google Gemini API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_gemini" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="GEMINI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="OpenRouter API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_openrouter" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="OPENROUTER_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="DeepSeek API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_deepseek" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="DEEPSEEK_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Groq API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_groq" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="GROQ_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="xAI API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_xai" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="XAI_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mistral API key" android:textColor="@color/sly_text" android:layout_marginTop="8dp" />
-            <EditText android:id="@+id/key_mistral" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="MISTRAL_API_KEY" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Custom OpenAI-compatible endpoint" android:textColor="@color/sly_highlight" android:textStyle="bold" android:layout_marginTop="14dp" />
-            <EditText android:id="@+id/key_custom_url" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Base URL (e.g. https://api.example.com/v1)" android:inputType="textUri" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-            <EditText android:id="@+id/key_custom_model" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Model ID" android:inputType="text" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-            <EditText android:id="@+id/key_custom_key" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="API Key (optional)" android:inputType="textPassword" android:textColor="@color/sly_text" android:textColorHint="@color/sly_text_secondary" />
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="12dp">
-                <Button android:id="@+id/sly_save_keys" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Save &amp; Connect" android:textAllCaps="false" />
-                <Button android:id="@+id/sly_clear_keys" style="@style/SLY.Button.Outlined" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:text="Remove Keys" android:textAllCaps="false" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Developer Options"
+            android:textColor="@color/sly_accent2" android:textStyle="bold" android:textSize="15sp" android:layout_marginTop="22dp" android:layout_marginBottom="8dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:background="@drawable/sly_card_bg" android:padding="14dp">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Show Terminal" android:textColor="@color/sly_text" android:textSize="15sp" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Hidden by default. Reveals Terminal in the side drawer." android:textColor="@color/sly_text_secondary" android:textSize="12sp" />
             </LinearLayout>
-
-            <TextView android:id="@+id/sly_provider_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Status: Not configured" android:textColor="@color/sly_text_secondary" android:layout_marginTop="10dp" />
+            <Switch android:id="@+id/sly_show_terminal" android:layout_width="wrap_content" android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="OpenCode" android:textColor="@color/sly_highlight" android:textStyle="bold" android:layout_marginTop="20dp" android:layout_marginBottom="8dp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="OpenCode"
+            android:textColor="@color/sly_accent2" android:textStyle="bold" android:textSize="15sp" android:layout_marginTop="22dp" android:layout_marginBottom="8dp" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp">
             <TextView android:id="@+id/sly_update_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Check for OpenCode updates." android:textColor="@color/sly_text_secondary" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
@@ -101,13 +178,13 @@
             </LinearLayout>
         </LinearLayout>
 
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="About &amp; Legal" android:textColor="@color/sly_highlight" android:textStyle="bold" android:layout_marginTop="20dp" android:layout_marginBottom="8dp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="About &amp; Legal"
+            android:textColor="@color/sly_accent2" android:textStyle="bold" android:textSize="15sp" android:layout_marginTop="22dp" android:layout_marginBottom="8dp" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/sly_card_bg" android:padding="14dp">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="SLY is a GPLv3 fork of Termux that wraps OpenCode in a mobile-first chat UI." android:textColor="@color/sly_text" />
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Maintainer: Sneezer Ray (sneezerray@gmail.com)\nSource: https://github.com/sneezerray/sly-terminal-ai" android:textColor="@color/sly_text_secondary" />
             <Button android:id="@+id/sly_contact_support" style="@style/SLY.Button.Outlined" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="Contact Support / Send Feedback" android:textAllCaps="false" />
             <Button android:id="@+id/sly_view_terms" style="@style/SLY.Button.Outlined" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="Terms of Service &amp; Privacy" android:textAllCaps="false" />
         </LinearLayout>
-
     </LinearLayout>
 </ScrollView>
