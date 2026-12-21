@@ -204,6 +204,24 @@
             android:background="@color/sly_bg"
             android:visibility="gone">
 
+            <TextView
+                android:id="@+id/sly_update_banner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/sly_update_banner_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:padding="10dp"
+                android:text="@string/sly_update_banner"
+                android:textColor="@color/white"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
             <LinearLayout
                 android:id="@+id/sly_top_bar"
                 android:layout_width="match_parent"
