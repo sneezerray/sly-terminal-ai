@@ -215,6 +215,9 @@ public final class TermuxInstaller {
                     // Rewrite Termux's hardcoded package path before any script or symlink runs.
                     patchBootstrapScriptPaths();
 
+                    // Write apt/dpkg overrides using the final SLY prefix path.
+                    writeSlyAptConfig();
+
                     // Explicitly set executable bits before anything under $PREFIX is executed.
                     ensureBootstrapExecutablePermissions();
 
@@ -267,6 +270,32 @@ public final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    /** Write an apt config that points compiled apt/dpkg binaries at SLY's prefix. */
+    private static void writeSlyAptConfig() {
+        File dir = new File(TERMUX_STAGING_PREFIX_DIR_PATH, "etc/apt");
+        if (!dir.exists() && !dir.mkdirs()) {
+            Logger.logError(LOG_TAG, "Cannot create SLY apt config directory " + dir.getAbsolutePath());
+            return;
+        }
+        File config = new File(dir, "sly-apt.conf");
+        try (FileOutputStream out = new FileOutputStream(config)) {
+            out.write(buildSlyAptConfig(TERMUX_PREFIX_DIR_PATH).getBytes(StandardCharsets.UTF_8));
+            Logger.logInfo(LOG_TAG, "Wrote SLY apt config to " + config.getAbsolutePath());
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, "Failed to write SLY apt config: " + e.getMessage());
+        }
+    }
+
+    private static String buildSlyAptConfig(String prefix) {
+        return "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
+            "Dir::Cache \"" + prefix + "/var/cache/apt\";\n" +
+            "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
+            "Dir::Etc::sourcelist \"" + prefix + "/etc/apt/sources.list\";\n" +
+            "Dir::Etc::sourceparts \"" + prefix + "/etc/apt/sources.list.d\";\n" +
+            "Dir::Bin::dpkg \"" + prefix + "/bin/dpkg\";\n" +
+            "DPkg::Options { \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--instdir=/\"; };\n";
     }
 
     private static final String HARDCODED_TERMUX_DATA_PATH = "/data/data/com.termux";
