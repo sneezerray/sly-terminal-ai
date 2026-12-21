@@ -8,6 +8,14 @@ import androidx.security.crypto.MasterKey;
 
 import com.termux.shared.logger.Logger;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 /** Encrypted on-device storage. No keys or prompts are ever uploaded by SLY. */
 public class SlyPrefs {
     private static final String LOG_TAG = "SlyPrefs";
@@ -21,6 +29,8 @@ public class SlyPrefs {
     private static final String KEY_WELCOME_SHOWN = "welcome_shown";
     private static final String KEY_ALL_FILES_PROMPTED = "all_files_prompted";
     private static final String KEY_LAST_SEEN_UPDATE = "last_seen_update";
+    private static final String KEY_CHAT_SESSIONS = "chat_sessions";
+    private static final String KEY_LAST_ACTIVE_SESSION = "last_active_session";
 
     public static final String PROVIDER_OPENAI = "OPENAI_API_KEY";
     public static final String PROVIDER_ANTHROPIC = "ANTHROPIC_API_KEY";
@@ -35,6 +45,18 @@ public class SlyPrefs {
     public static final String PROVIDER_CUSTOM_KEY = "SLY_CUSTOM_API_KEY";
 
     private final SharedPreferences prefs;
+
+    public static class ChatSession {
+        public final String sessionId;
+        public String title;
+        public long updatedAt;
+
+        public ChatSession(String sessionId, String title, long updatedAt) {
+            this.sessionId = sessionId;
+            this.title = title;
+            this.updatedAt = updatedAt;
+        }
+    }
 
     public SlyPrefs(Context context) {
         SharedPreferences p;
@@ -78,6 +100,105 @@ public class SlyPrefs {
 
     public String getOpenCodeVersion() { return prefs.getString(KEY_OPENCODE_VERSION, ""); }
     public void setOpenCodeVersion(String v) { prefs.edit().putString(KEY_OPENCODE_VERSION, v).apply(); }
+
+    public List<ChatSession> getChatSessions() {
+        List<ChatSession> sessions = new ArrayList<>();
+        try {
+            JSONArray stored = new JSONArray(prefs.getString(KEY_CHAT_SESSIONS, "[]"));
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject item = stored.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("sessionId", "");
+                if (!id.isEmpty()) sessions.add(new ChatSession(id,
+                    item.optString("title", "New chat"), item.optLong("updatedAt", 0)));
+            }
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not read saved chat sessions", e);
+        }
+        return sessions;
+    }
+
+    public void mergeServerSessions(List<ChatSession> remoteSessions) {
+        Map<String, ChatSession> saved = new HashMap<>();
+        for (ChatSession session : getChatSessions()) saved.put(session.sessionId, session);
+
+        List<ChatSession> merged = new ArrayList<>();
+        for (ChatSession remote : remoteSessions) {
+            if (remote.sessionId == null || remote.sessionId.isEmpty()) continue;
+            ChatSession local = saved.get(remote.sessionId);
+            String title = remote.title;
+            long updatedAt = remote.updatedAt;
+            if (local != null) {
+                if (!isPlaceholderTitle(local.title)) title = local.title;
+                updatedAt = Math.max(updatedAt, local.updatedAt);
+            }
+            merged.add(new ChatSession(remote.sessionId,
+                title == null || title.isEmpty() ? "Untitled chat" : title, updatedAt));
+        }
+        saveChatSessions(merged);
+    }
+
+    public void recordSession(String sessionId, String title, long updatedAt) {
+        if (sessionId == null || sessionId.isEmpty()) return;
+        List<ChatSession> sessions = getChatSessions();
+        for (ChatSession session : sessions) {
+            if (sessionId.equals(session.sessionId)) {
+                if (title != null && !title.isEmpty()) session.title = title;
+                session.updatedAt = Math.max(session.updatedAt, updatedAt);
+                saveChatSessions(sessions);
+                return;
+            }
+        }
+        sessions.add(0, new ChatSession(sessionId,
+            title == null || title.isEmpty() ? "New chat" : title, updatedAt));
+        saveChatSessions(sessions);
+    }
+
+    public void recordFirstMessage(String sessionId, String message) {
+        List<ChatSession> sessions = getChatSessions();
+        for (ChatSession session : sessions) {
+            if (!sessionId.equals(session.sessionId)) continue;
+            if (isPlaceholderTitle(session.title)) session.title = titleFromMessage(message);
+            session.updatedAt = System.currentTimeMillis();
+            saveChatSessions(sessions);
+            return;
+        }
+        recordSession(sessionId, titleFromMessage(message), System.currentTimeMillis());
+    }
+
+    public void setLastActiveSessionId(String sessionId) {
+        prefs.edit().putString(KEY_LAST_ACTIVE_SESSION, sessionId == null ? "" : sessionId).apply();
+    }
+
+    public String getLastActiveSessionId() {
+        return prefs.getString(KEY_LAST_ACTIVE_SESSION, "");
+    }
+
+    private void saveChatSessions(List<ChatSession> sessions) {
+        JSONArray stored = new JSONArray();
+        try {
+            for (ChatSession session : sessions) {
+                JSONObject item = new JSONObject();
+                item.put("sessionId", session.sessionId);
+                item.put("title", session.title == null ? "Untitled chat" : session.title);
+                item.put("updatedAt", session.updatedAt);
+                stored.put(item);
+            }
+            prefs.edit().putString(KEY_CHAT_SESSIONS, stored.toString()).apply();
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not save chat sessions", e);
+        }
+    }
+
+    private static boolean isPlaceholderTitle(String title) {
+        return title == null || title.isEmpty() || "New chat".equals(title) || "SLY chat".equals(title);
+    }
+
+    private static String titleFromMessage(String message) {
+        String title = message == null ? "" : message.trim().replaceAll("\\s+", " ");
+        if (title.length() > 40) title = title.substring(0, 37).trim() + "...";
+        return title.isEmpty() ? "New chat" : title;
+    }
 
     public String getApiKey(String key) { return prefs.getString(key, ""); }
     public void setApiKey(String key, String value) {
