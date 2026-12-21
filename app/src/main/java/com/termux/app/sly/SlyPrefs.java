@@ -19,6 +19,8 @@ public class SlyPrefs {
     private static final String KEY_OPENCODE_VERSION = "opencode_version";
     private static final String KEY_SHOW_TERMINAL = "show_terminal";
     private static final String KEY_WELCOME_SHOWN = "welcome_shown";
+    private static final String KEY_ALL_FILES_PROMPTED = "all_files_prompted";
+    private static final String KEY_LAST_SEEN_UPDATE = "last_seen_update";
 
     public static final String PROVIDER_OPENAI = "OPENAI_API_KEY";
     public static final String PROVIDER_ANTHROPIC = "ANTHROPIC_API_KEY";
@@ -61,6 +63,12 @@ public class SlyPrefs {
 
     public boolean isShowTerminal() { return prefs.getBoolean(KEY_SHOW_TERMINAL, false); }
     public void setShowTerminal(boolean v) { prefs.edit().putBoolean(KEY_SHOW_TERMINAL, v).apply(); }
+
+    public boolean isAllFilesPrompted() { return prefs.getBoolean(KEY_ALL_FILES_PROMPTED, false); }
+    public void setAllFilesPrompted(boolean v) { prefs.edit().putBoolean(KEY_ALL_FILES_PROMPTED, v).apply(); }
+
+    public String getLastSeenUpdate() { return prefs.getString(KEY_LAST_SEEN_UPDATE, ""); }
+    public void setLastSeenUpdate(String v) { prefs.edit().putString(KEY_LAST_SEEN_UPDATE, v == null ? "" : v).apply(); }
 
     public String getServerPassword() { return prefs.getString(KEY_SERVER_PASSWORD, null); }
     public void setServerPassword(String v) { prefs.edit().putString(KEY_SERVER_PASSWORD, v).apply(); }
