@@ -6,9 +6,11 @@
     <style name="Theme.TermuxApp.DayNight.NoActionBar" parent="Theme.BaseActivity.DayNight.NoActionBar"/>
 
     <style name="Theme.TermuxActivity.DayNight.NoActionBar" parent="Theme.TermuxApp.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/sly_accent</item>
-        <item name="colorPrimaryVariant">@color/sly_bg</item>
+        <item name="colorPrimary">@color/sly_accent2</item>
+        <item name="colorPrimaryVariant">@color/sly_surface</item>
         <item name="android:windowBackground">@color/sly_bg</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/sly_accent2</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowTranslucentStatus">true</item>
         <item name="android:windowTranslucentNavigation">true</item>
@@ -24,12 +26,14 @@
     </style>
 
     <style name="Theme.SLY.DayNight" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/sly_accent</item>
-        <item name="colorPrimaryVariant">@color/sly_bg</item>
+        <item name="colorPrimary">@color/sly_accent2</item>
+        <item name="colorPrimaryVariant">@color/sly_surface</item>
         <item name="colorOnPrimary">@color/sly_text</item>
         <item name="colorSecondary">@color/sly_highlight</item>
         <item name="colorOnSecondary">@color/sly_bg</item>
         <item name="android:windowBackground">@color/sly_bg</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/sly_accent2</item>
         <item name="android:statusBarColor">@color/sly_bg</item>
         <item name="android:navigationBarColor">@color/sly_bg</item>
         <item name="android:textColorPrimary">@color/sly_text</item>
