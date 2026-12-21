@@ -20,7 +20,7 @@ android {
     defaultConfig {
         applicationId "com.sneezerray.sly"
         minSdkVersion project.properties.minSdkVersion.toInteger()
-        targetSdkVersion project.properties.targetSdkVersion.toInteger()
+        targetSdkVersion 28 // Upstream Termux target: allow execve() from files/usr/bin on Android 10+
         versionCode 1
         versionName "0.1.0"
         buildConfigField "long", "SLY_BUILD_TIMESTAMP", System.currentTimeMillis() + "L"
