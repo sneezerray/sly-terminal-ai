@@ -385,17 +385,18 @@ public class SlyMainActivity extends AppCompatActivity {
         if (text.isEmpty()) return;
         if (!prefs.isSetupDone()) { toast("Finish setup first."); return; }
         if (!attachedName.isEmpty()) { text = "[Attached: " + attachedName + "]\n" + text; attachedName = ""; }
+        final String promptText = text;
         input.setText("");
         input.setHint(getString(R.string.sly_message_hint));
         emptyState.setVisibility(View.GONE);
         quickActions.setVisibility(View.VISIBLE);
-        adapter.add(new SlyMessageAdapter.Msg("user", text));
+        adapter.add(new SlyMessageAdapter.Msg("user", promptText));
         adapter.add(new SlyMessageAdapter.Msg("typing", "•  "));
         final int typingIndex = adapter.size() - 1;
         animateTyping(typingIndex);
         scrollToBottom();
 
-        Runnable send = () -> manager.sendPrompt(currentSessionId, text, selectedModel, (reply, err) -> {
+        Runnable send = () -> manager.sendPrompt(currentSessionId, promptText, selectedModel, (reply, err) -> {
             String answer = err != null ? ("Error: " + friendly(err)) :
                 (reply == null || reply.isEmpty() ? "(No response)" : reply);
             adapter.replaceLast("assistant", "");
