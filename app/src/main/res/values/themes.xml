@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TermuxApp.Light.DarkActionBar" parent="Theme.BaseActivity.Light.DarkActionBar"/>
+    <style name="Theme.TermuxApp.Light.NoActionBar" parent="Theme.BaseActivity.Light.NoActionBar"/>
+    <style name="Theme.TermuxApp.DayNight.DarkActionBar" parent="Theme.BaseActivity.DayNight.DarkActionBar"/>
+    <style name="Theme.TermuxApp.DayNight.NoActionBar" parent="Theme.BaseActivity.DayNight.NoActionBar"/>
+
+    <style name="Theme.TermuxActivity.DayNight.NoActionBar" parent="Theme.TermuxApp.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sly_accent</item>
+        <item name="colorPrimaryVariant">@color/sly_bg</item>
+        <item name="android:windowBackground">@color/sly_bg</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowTranslucentStatus">true</item>
+        <item name="android:windowTranslucentNavigation">true</item>
+        <item name="android:windowAllowReturnTransitionOverlap">true</item>
+        <item name="android:windowAllowEnterTransitionOverlap">true</item>
+        <item name="buttonBarButtonStyle">@style/TermuxActivity.Drawer.ButtonBarStyle.Dark</item>
+        <item name="termuxActivityDrawerBackground">@color/sly_surface</item>
+        <item name="termuxActivityDrawerImageTint">@color/sly_highlight</item>
+        <item name="extraKeysButtonTextColor">@color/sly_text</item>
+        <item name="extraKeysButtonActiveTextColor">@color/sly_highlight</item>
+        <item name="extraKeysButtonBackgroundColor">@color/sly_surface</item>
+        <item name="extraKeysButtonActiveBackgroundColor">@color/sly_border</item>
+    </style>
+
+    <style name="Theme.SLY.DayNight" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sly_accent</item>
+        <item name="colorPrimaryVariant">@color/sly_bg</item>
+        <item name="colorOnPrimary">@color/sly_text</item>
+        <item name="colorSecondary">@color/sly_highlight</item>
+        <item name="colorOnSecondary">@color/sly_bg</item>
+        <item name="android:windowBackground">@color/sly_bg</item>
+        <item name="android:statusBarColor">@color/sly_bg</item>
+        <item name="android:navigationBarColor">@color/sly_bg</item>
+        <item name="android:textColorPrimary">@color/sly_text</item>
+        <item name="android:textColorSecondary">@color/sly_text_secondary</item>
+        <item name="materialButtonStyle">@style/SLY.Button</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>
