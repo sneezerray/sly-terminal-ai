@@ -564,6 +564,19 @@ public class SlyOpenCodeManager {
         });
     }
 
+    /** Restart the local server so newly saved provider keys are applied. */
+    public void applyProviderChanges(Callback<String> cb) {
+        exec.execute(() -> {
+            try {
+                try { if (serverProcess != null) serverProcess.destroy(); } catch (Exception ignored) {}
+                serverProcess = null;
+                ensureConfigFiles();
+                ensureServerRunning();
+                post(cb, "Connected!", null);
+            } catch (Exception e) { post(cb, null, e); }
+        });
+    }
+
     private void restartServer() {
         try { if (serverProcess != null) serverProcess.destroy(); } catch (Exception ignored) {}
         serverProcess = null;
