@@ -84,6 +84,9 @@ public class SlyMainActivity extends AppCompatActivity {
 
     private SlyPrefs prefs;
     private SlyOpenCodeManager manager;
+    private AppUpdateChecker updateChecker;
+    private AppUpdateChecker.UpdateInfo pendingUpdate;
+    private View updateBanner;
     private String currentSessionId = null;
     private final List<SlyOpenCodeManager.ModelInfo> models = new ArrayList<>();
     private final List<String[]> history = new ArrayList<>();
@@ -109,6 +112,7 @@ public class SlyMainActivity extends AppCompatActivity {
 
         prefs = new SlyPrefs(this);
         manager = new SlyOpenCodeManager(this);
+        updateChecker = new AppUpdateChecker(this);
         selectedModel = prefs.getLastModel();
 
         drawer = findViewById(R.id.sly_drawer);
@@ -132,6 +136,7 @@ public class SlyMainActivity extends AppCompatActivity {
         setupButton = findViewById(R.id.sly_btn_setup);
         buildApkButton = findViewById(R.id.sly_btn_build_apk);
         terminalDrawerButton = findViewById(R.id.sly_drawer_terminal);
+        updateBanner = findViewById(R.id.sly_update_banner);
 
         adapter = new SlyMessageAdapter();
         adapter.setCopyListener(text -> copyText(text));
@@ -169,6 +174,9 @@ public class SlyMainActivity extends AppCompatActivity {
         chip2.setOnClickListener(v -> tapAnd(v, () -> useStarter(getString(R.string.sly_chip_2))));
         chip3.setOnClickListener(v -> tapAnd(v, () -> useStarter(getString(R.string.sly_chip_3))));
         chip4.setOnClickListener(v -> tapAnd(v, () -> useStarter(getString(R.string.sly_chip_4))));
+        updateBanner.setOnClickListener(v -> tapAnd(v, () -> {
+            if (pendingUpdate != null) updateChecker.prompt(this, pendingUpdate);
+        }));
 
         termsCheckbox.setChecked(prefs.isTermsAccepted());
         termsCheckbox.setOnCheckedChangeListener((button, checked) -> prefs.setTermsAccepted(checked));
@@ -186,10 +194,12 @@ public class SlyMainActivity extends AppCompatActivity {
 
         requestNeededPermissions();
         applyUiState();
+        checkAppUpdate(false);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        AppUpdateChecker.setForeground(true);
         selectedModel = prefs.getLastModel();
         updateModelLabel();
         terminalDrawerButton.setVisibility(prefs.isShowTerminal() ? View.VISIBLE : View.GONE);
@@ -197,9 +207,29 @@ public class SlyMainActivity extends AppCompatActivity {
         else { loadHistory(); }
     }
 
+    @Override protected void onPause() {
+        AppUpdateChecker.setForeground(false);
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
         ui.removeCallbacks(factRotator);
         super.onDestroy();
+    }
+
+    /** Automatic on launch; manual calls always show the prompt. */
+    private void checkAppUpdate(final boolean manual) {
+        updateChecker.check((info, err) -> {
+            if (err != null || info == null) {
+                if (manual) toast(err != null ? ("Update check failed: " + friendly(err)) : "You're on the latest SLY build.");
+                updateBanner.setVisibility(View.GONE);
+                return;
+            }
+            pendingUpdate = info;
+            updateBanner.setVisibility(View.VISIBLE);
+            String key = info.tag + "|" + info.updatedAt;
+            if (manual || !key.equals(prefs.getLastSeenUpdate())) updateChecker.prompt(this, info);
+        });
     }
 
     /* -------------------- permissions -------------------- */
@@ -215,16 +245,20 @@ public class SlyMainActivity extends AppCompatActivity {
     }
 
     private void requestAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                i.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } catch (Exception e) {
-                try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
-                catch (Exception ignored) { toast("Enable file access in Settings to use project files."); }
-            }
-        } else requestNeededPermissions();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            requestNeededPermissions();
+            return;
+        }
+        if (Environment.isExternalStorageManager() || prefs.isAllFilesPrompted()) return;
+        prefs.setAllFilesPrompted(true);
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
+            catch (Exception ignored) { toast("Enable file access in Settings to use project files."); }
+        }
     }
 
     /* -------------------- onboarding -------------------- */
