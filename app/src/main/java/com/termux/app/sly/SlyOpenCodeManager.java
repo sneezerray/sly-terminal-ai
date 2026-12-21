@@ -30,9 +30,11 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -79,13 +81,28 @@ public class SlyOpenCodeManager {
 
     public static class ModelInfo {
         public String id;
+        public String providerId;
+        public String modelId;
         public String name;
         public String provider;
+        public boolean free;
+        public boolean connected;
         public String display() {
             if (name != null && !name.isEmpty())
                 return provider != null && !provider.isEmpty() ? provider + " / " + name : name;
             return id;
         }
+    }
+
+    public static class ProviderInfo {
+        public String id;
+        public String name;
+        public boolean connected;
+    }
+
+    public static class ModelCatalog {
+        public final List<ModelInfo> models = new ArrayList<>();
+        public final List<ProviderInfo> providers = new ArrayList<>();
     }
 
     private static class ShellResult {
@@ -945,53 +962,175 @@ public class SlyOpenCodeManager {
         });
     }
 
-    public void listModels(Callback<List<ModelInfo>> cb) {
+    public void listModels(Callback<ModelCatalog> cb) {
         exec.execute(() -> {
             try {
-                isApiV2();
-                Request req = new Request.Builder().url(BASE_URL + "/config/providers")
-                    .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
-                try (Response res = http.newCall(req).execute()) {
-                    String body = res.body() != null ? res.body().string() : "";
-                    if (!res.isSuccessful()) throw new RuntimeException("Model list failed: " + res.code() + " " + body);
-                    List<ModelInfo> models = new ArrayList<>();
-                    JSONObject json = new JSONObject(body);
-                    if (json.has("providers")) {
-                        JSONArray providers = json.getJSONArray("providers");
-                        for (int i = 0; i < providers.length(); i++) {
-                            JSONObject prov = providers.getJSONObject(i);
-                            String provName = prov.optString("name", prov.optString("id", ""));
-                            String provId = prov.optString("id", provName);
-                            JSONArray ms = prov.optJSONArray("models");
-                            if (ms == null && prov.optJSONObject("models") != null) {
-                                JSONObject mobj = prov.getJSONObject("models");
-                                JSONArray names = mobj.names();
-                                if (names != null) for (int k = 0; k < names.length(); k++) {
-                                    String mid = names.getString(k);
-                                    ModelInfo mi = new ModelInfo();
-                                    mi.id = provId + "/" + mid; mi.name = mid; mi.provider = provName;
-                                    models.add(mi);
-                                }
-                            } else if (ms != null) for (int j = 0; j < ms.length(); j++) {
-                                Object mo = ms.get(j);
-                                ModelInfo mi = new ModelInfo();
-                                if (mo instanceof JSONObject) {
-                                    JSONObject m = (JSONObject) mo;
-                                    String mid = m.optString("id", m.optString("name", ""));
-                                    mi.id = mid.contains("/") ? mid : provId + "/" + mid;
-                                    mi.name = m.optString("name", mid);
-                                } else {
-                                    String mid = String.valueOf(mo);
-                                    mi.id = mid.contains("/") ? mid : provId + "/" + mid;
-                                    mi.name = mid;
-                                }
-                                mi.provider = provName;
-                                models.add(mi);
+                ModelCatalog catalog = new ModelCatalog();
+                Exception lastError = null;
+                String[] endpoints = {"/api/provider", "/api/config/providers", "/provider", "/config/providers"};
+                for (String endpoint : endpoints) {
+                    try {
+                        Request req = new Request.Builder().url(BASE_URL + endpoint)
+                            .header("Authorization", Credentials.basic("opencode", serverPassword())).get().build();
+                        try (Response res = http.newCall(req).execute()) {
+                            String body = res.body() != null ? res.body().string() : "";
+                            if (!res.isSuccessful()) {
+                                lastError = new RuntimeException("HTTP " + res.code() + " from " + endpoint);
+                                continue;
                             }
+                            JSONObject response = new JSONObject(body);
+                            mergeProviderResponse(response, catalog);
                         }
+                    } catch (Exception e) {
+                        lastError = e;
                     }
-                    post(cb, models, null);
                 }
+                if (catalog.providers.isEmpty() && lastError != null)
+                    throw new RuntimeException("Could not load OpenCode providers: " + lastError.getMessage(), lastError);
+                catalog.models.sort((a, b) -> {
+                    if (a.free != b.free) return a.free ? -1 : 1;
+                    if (a.connected != b.connected) return a.connected ? -1 : 1;
+                    return a.name.compareToIgnoreCase(b.name);
+                });
+                post(cb, catalog, null);
+            } catch (Exception e) { post(cb, null, e); }
+        });
+    }
+
+    private void mergeProviderResponse(JSONObject response, ModelCatalog catalog) throws Exception {
+        Set<String> connectedIds = new HashSet<>();
+        JSONArray connected = response.optJSONArray("connected");
+        if (connected != null) {
+            for (int i = 0; i < connected.length(); i++) {
+                Object item = connected.get(i);
+                if (item instanceof JSONObject) connectedIds.add(((JSONObject) item).optString("id", ""));
+                else connectedIds.add(String.valueOf(item));
+            }
+        }
+
+        JSONArray providers = response.optJSONArray("all");
+        if (providers == null) providers = response.optJSONArray("providers");
+        if (providers == null) providers = response.optJSONArray("connected");
+        if (providers == null && response.has("id")) {
+            providers = new JSONArray();
+            providers.put(response);
+        }
+        if (providers == null) return;
+
+        Map<String, ProviderInfo> knownProviders = new HashMap<>();
+        for (ProviderInfo provider : catalog.providers) knownProviders.put(provider.id, provider);
+        Map<String, ModelInfo> knownModels = new HashMap<>();
+        for (ModelInfo model : catalog.models) knownModels.put(model.id, model);
+
+        for (int i = 0; i < providers.length(); i++) {
+            JSONObject rawProvider = providers.optJSONObject(i);
+            if (rawProvider == null) continue;
+            String providerId = rawProvider.optString("id", "");
+            if (providerId.isEmpty()) continue;
+            String providerName = rawProvider.optString("name", providerId);
+            ProviderInfo provider = knownProviders.get(providerId);
+            if (provider == null) {
+                provider = new ProviderInfo();
+                provider.id = providerId;
+                provider.name = providerName;
+                catalog.providers.add(provider);
+                knownProviders.put(providerId, provider);
+            }
+            provider.connected |= rawProvider.optBoolean("connected", false) || connectedIds.contains(providerId)
+                || prefs.hasApiKey(providerId);
+            JSONArray env = rawProvider.optJSONArray("env");
+            if (env != null) {
+                for (int j = 0; j < env.length(); j++) {
+                    if (prefs.hasApiKey(env.optString(j, ""))) provider.connected = true;
+                }
+            }
+
+            JSONObject modelObject = rawProvider.optJSONObject("models");
+            JSONArray modelArray = rawProvider.optJSONArray("models");
+            if (modelObject != null) {
+                JSONArray names = modelObject.names();
+                if (names != null) {
+                    for (int j = 0; j < names.length(); j++) {
+                        String modelKey = names.getString(j);
+                        addCatalogModel(modelObject.optJSONObject(modelKey), modelKey, provider, knownModels);
+                    }
+                }
+            } else if (modelArray != null) {
+                for (int j = 0; j < modelArray.length(); j++) {
+                    Object item = modelArray.opt(j);
+                    if (item instanceof JSONObject)
+                        addCatalogModel((JSONObject) item, "", provider, knownModels);
+                    else addCatalogModel(null, String.valueOf(item), provider, knownModels);
+                }
+            }
+        }
+        for (ModelInfo model : catalog.models) {
+            ProviderInfo provider = knownProviders.get(model.providerId);
+            if (provider != null) model.connected = provider.connected;
+        }
+    }
+
+    private void addCatalogModel(JSONObject rawModel, String fallbackId, ProviderInfo provider,
+                                 Map<String, ModelInfo> knownModels) {
+        String rawId = rawModel == null ? fallbackId : rawModel.optString("id",
+            rawModel.optString("modelID", rawModel.optString("name", fallbackId)));
+        if (rawId == null || rawId.isEmpty()) return;
+        String modelId = rawId.startsWith(provider.id + "/")
+            ? rawId.substring(provider.id.length() + 1) : rawId;
+        String fullId = provider.id + "/" + modelId;
+        ModelInfo model = knownModels.get(fullId);
+        if (model == null) {
+            model = new ModelInfo();
+            model.id = fullId;
+            model.providerId = provider.id;
+            model.modelId = modelId;
+            model.name = rawModel == null ? modelId : rawModel.optString("name", modelId);
+            model.provider = provider.name;
+            catalogModelAdd(model, knownModels);
+        }
+        model.connected |= provider.connected;
+        if (rawModel != null) {
+            JSONObject cost = rawModel.optJSONObject("cost");
+            if (cost != null) {
+                Object input = cost.opt("input");
+                try { model.free |= input != null && Double.parseDouble(String.valueOf(input)) == 0d; }
+                catch (NumberFormatException ignored) {}
+            }
+        }
+    }
+
+    private void catalogModelAdd(ModelInfo model, Map<String, ModelInfo> knownModels) {
+        knownModels.put(model.id, model);
+    }
+
+    public void connectProvider(String providerId, String apiKey, Callback<String> cb) {
+        exec.execute(() -> {
+            try {
+                if (providerId == null || providerId.trim().isEmpty())
+                    throw new RuntimeException("Select a provider first.");
+                if (apiKey == null || apiKey.trim().isEmpty())
+                    throw new RuntimeException("Enter an API key to connect this provider.");
+                String encodedId = Uri.encode(providerId);
+                String[] paths = isApiV2()
+                    ? new String[]{"/api/auth/" + encodedId, "/auth/" + encodedId}
+                    : new String[]{"/auth/" + encodedId, "/api/auth/" + encodedId};
+                JSONObject body = new JSONObject();
+                body.put("type", "api");
+                body.put("key", apiKey.trim());
+                Exception lastError = null;
+                for (String path : paths) {
+                    Request req = new Request.Builder().url(BASE_URL + path)
+                        .header("Authorization", Credentials.basic("opencode", serverPassword()))
+                        .post(RequestBody.create(body.toString(), MediaType.parse("application/json"))).build();
+                    try (Response res = http.newCall(req).execute()) {
+                        if (res.isSuccessful()) {
+                            post(cb, "Connected " + providerId + ".", null);
+                            return;
+                        }
+                        lastError = new RuntimeException("OpenCode auth endpoint returned HTTP " + res.code());
+                    }
+                }
+                throw lastError == null ? new RuntimeException("Could not connect provider.") : lastError;
             } catch (Exception e) { post(cb, null, e); }
         });
     }
@@ -1014,7 +1153,7 @@ public class SlyOpenCodeManager {
         });
     }
 
-    public void sendPrompt(String sessionId, String text, String model, Callback<String> cb) {
+    public void sendPrompt(String sessionId, String text, String providerId, String modelId, Callback<String> cb) {
         exec.execute(() -> {
             try {
                 boolean v2 = isApiV2();
@@ -1025,14 +1164,12 @@ public class SlyOpenCodeManager {
                 JSONObject part = new JSONObject();
                 part.put("type", "text"); part.put("text", text); parts.put(part);
                 body.put("parts", parts);
-                if (model != null && !model.isEmpty()) {
-                    if (model.contains("/")) {
-                        String[] sp = model.split("/", 2);
-                        JSONObject m = new JSONObject();
-                        m.put("providerID", sp[0]); m.put("modelID", sp[1]);
-                        body.put("model", m);
-                    } else body.put("model", model);
-                    prefs.setLastModel(model);
+                if (providerId != null && !providerId.isEmpty() && modelId != null && !modelId.isEmpty()) {
+                    JSONObject model = new JSONObject();
+                    model.put("providerID", providerId);
+                    model.put("modelID", modelId);
+                    body.put("model", model);
+                    prefs.setSelectedModel(providerId, modelId);
                 }
                 String promptPath = v2 ? "/api/session/" + Uri.encode(sid) + "/prompt"
                     : "/session/" + Uri.encode(sid) + "/message";
