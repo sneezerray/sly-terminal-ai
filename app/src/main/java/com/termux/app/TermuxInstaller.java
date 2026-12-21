@@ -214,15 +214,30 @@ public final class TermuxInstaller {
 
                     if (symlinks.isEmpty())
                         throw new RuntimeException("No SYMLINKS.txt encountered");
+                    int symlinksCreated = 0;
+                    int symlinksFailed = 0;
                     for (Pair<String, String> symlink : symlinks) {
-                        Os.symlink(symlink.first, symlink.second);
+                        try {
+                            Os.symlink(symlink.first, symlink.second);
+                            Os.lstat(symlink.second); // confirms the symlink entry itself exists
+                            symlinksCreated++;
+                        } catch (Exception e) {
+                            symlinksFailed++;
+                            Logger.logError(LOG_TAG, "Failed to create symlink " + symlink.second + " -> " + symlink.first + ": " + e.getMessage());
+                        }
                     }
+                    Logger.logInfo(LOG_TAG, "Bootstrap symlinks: " + symlinksCreated + " created, " + symlinksFailed + " failed.");
+                    if (symlinksFailed > 0)
+                        throw new RuntimeException(symlinksFailed + " bootstrap symlinks could not be created. Check logcat for details.");
 
                     Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 
                     if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
                         throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
                     }
+
+                    // Symlink targets now resolve; verify and fix $PREFIX/lib before bash runs.
+                    ensureInstalledLibraryPermissions();
 
                     Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 
@@ -252,7 +267,7 @@ public final class TermuxInstaller {
         chmodExecutableTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "bin"), false, "usr/bin");
         chmodExecutableTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "libexec"), true, "usr/libexec");
         int[] libs = chmodSharedLibraries(new File(TERMUX_STAGING_PREFIX_DIR_PATH, "lib"));
-        Logger.logInfo(LOG_TAG, "chmod 0700 on usr/lib/*.so*: " + libs[0] + " successful, " + libs[1] + " failed.");
+        Logger.logInfo(LOG_TAG, "chmod 0755/0700 on usr/lib/*.so*: " + libs[0] + " successful, " + libs[1] + " failed.");
     }
 
     private static void chmodExecutableTree(File dir, boolean recursive, String label) {
@@ -289,7 +304,7 @@ public final class TermuxInstaller {
                 ok += nested[0];
                 failed += nested[1];
             } else if (file.getName().contains(".so")) {
-                if (chmod0700(file)) ok++; else failed++;
+                if (chmodLibrary(file)) ok++; else failed++;
             }
         }
         return new int[]{ok, failed};
