@@ -37,3 +37,10 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - After bootstrap extraction, recursively chmod `usr/bin/*`, `usr/libexec/*` and `usr/lib/*.so*` to 0700 before any binary is launched, with success/failure counts logged.
 - Before every shell/server launch, `usr/bin/bash.canExecute()` is rechecked; if false, `usr/bin/*` is chmodded again and the result is written to `~/.sly/setup.log`.
 - Rebuilt and overwritten both `v0.1.0` and `v0.1.0-beta` release assets in place with `overwrite_files: true`; no new tag or version bump.
+## v0.1.0 — linker environment fix (same version tag)
+
+- Set `PREFIX`, `HOME`, `PATH`, `LD_LIBRARY_PATH`, `TMPDIR` and `LANG` explicitly on every Java-launched Termux process, including login shells, so Android's linker can resolve `libandroid-support.so` under `$PREFIX/lib`.
+- Kept `LD_LIBRARY_PATH` and the full `PATH` (bin, applets, `/system/bin`) in the shared Termux shell environment for all upstream shell runners too.
+- Verified every `SYMLINKS.txt` entry with `Os.lstat()` after creation and checked `usr/lib/libandroid-support.so` after the prefix rename.
+- Applied `chmod 0755` (with `0700` fallback) to `usr/lib/*.so*` and confirmed they are readable and executable before `bash` runs.
+- Rewrote `README.md` for search discovery and added repository topics for Termux, Android, AI, OpenCode and GPLv3.
