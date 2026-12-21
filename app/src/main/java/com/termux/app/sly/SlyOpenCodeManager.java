@@ -1,9 +1,11 @@
 package com.termux.app.sly;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.termux.app.TermuxInstaller;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
@@ -42,6 +44,7 @@ public class SlyOpenCodeManager {
     private static final int HEALTH_TIMEOUT_SECONDS = 30;
 
     private final Context context;
+    private final Activity activity;
     private final SlyPrefs prefs;
     private final SlyNotifier notifier;
     private final OkHttpClient http;
@@ -77,6 +80,7 @@ public class SlyOpenCodeManager {
 
     public SlyOpenCodeManager(Context context) {
         this.context = context.getApplicationContext();
+        this.activity = context instanceof Activity ? (Activity) context : null;
         this.prefs = new SlyPrefs(context);
         this.notifier = new SlyNotifier(context);
         this.http = new OkHttpClient.Builder()
@@ -89,6 +93,11 @@ public class SlyOpenCodeManager {
     public SlyPrefs getPrefs() { return prefs; }
     public String setupLogPath() {
         return new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log").getAbsolutePath();
+    }
+
+    /** Termux bash must never be executed until the bundled bootstrap has been extracted. */
+    private boolean bashReady() {
+        return new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH, "bash").canExecute();
     }
 
     private String serverPassword() {
@@ -118,13 +127,38 @@ public class SlyOpenCodeManager {
     public void ensureBootstrapAndServer(Callback<String> cb) { setup(null, cb); }
 
     public void setup(ProgressCallback progress, Callback<String> cb) {
+        runSetup(progress, cb, true);
+    }
+
+    private void runSetup(ProgressCallback progress, Callback<String> cb, boolean allowBootstrap) {
         exec.execute(() -> {
             try {
                 appendLog("=== SLY setup started ===");
                 report(progress, 1, 0, "Preparing your workspace...");
                 notifier.showProgress(0, "SLY is setting up", "Preparing your workspace");
 
-                // Stage 1: bootstrap + base packages (0 -> 35)
+                // Extract the bundled Termux bootstrap before touching bash or pkg.
+                if (!bashReady()) {
+                    if (!allowBootstrap || activity == null)
+                        throw new RuntimeException("Linux core is missing. Reinstall SLY and try again.");
+                    report(progress, 1, 8, "Extracting Linux core...");
+                    notifier.showProgress(8, "SLY is setting up", "Extracting Linux core");
+                    appendLog("Bash not executable, extracting bundled bootstrap");
+                    main.post(() -> {
+                        try {
+                            TermuxInstaller.setupBootstrapIfNeeded(activity, () -> {
+                                appendLog("Bootstrap callback received");
+                                exec.execute(() -> runSetup(progress, cb, false));
+                            });
+                        } catch (Exception e) {
+                            Logger.logStackTraceWithMessage(LOG_TAG, "bootstrap failed", e);
+                            post(cb, null, e);
+                        }
+                    });
+                    return;
+                }
+
+                // Stage 1: base packages (8 -> 35)
                 report(progress, 1, 5, "Setting up Linux core...");
                 runShell("pkg update -y || true; pkg install -y curl git ripgrep nodejs-lts || true; " +
                     "command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1",
@@ -258,6 +292,7 @@ public class SlyOpenCodeManager {
     }
 
     private synchronized void startServer() throws Exception {
+        if (!bashReady()) throw new RuntimeException("Linux core is not ready yet. Run setup first.");
         if (serverProcess != null) {
             try { serverProcess.exitValue(); serverProcess = null; }
             catch (IllegalThreadStateException ignored) { return; }
@@ -314,6 +349,7 @@ public class SlyOpenCodeManager {
     /* ------------------------------------------------------------------ */
 
     private ShellResult shell(String command, boolean login, boolean failOnError) throws Exception {
+        if (!bashReady()) throw new RuntimeException("Linux core is not ready yet. Run setup first.");
         List<String> cmd = new ArrayList<>();
         cmd.add(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash");
         cmd.add(login ? "-lc" : "-c");
