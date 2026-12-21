@@ -50,3 +50,10 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Added post-extract verification for `usr/bin/pkg`, `usr/bin/apt`, `usr/bin/termux-*` and `usr/etc/apt/sources.list` to fail fast if an upstream path remains.
 - `pkg` and piped OpenCode installer scripts are now executed explicitly with SLY's `usr/bin/bash`, so a stale `#!` cannot trigger "bad interpreter: Permission denied".
 - Rebuilt and overwritten `v0.1.0` and `v0.1.0-beta` in place; no new tag or version bump.
+## v0.1.0 — apt/dpkg path override fix (same version tag)
+
+- Generated `usr/etc/apt/sly-apt.conf` with `Dir::State`, `Dir::Cache`, `Dir::Etc`, source lists, `Dir::Bin::dpkg` and `DPkg::Options` all pointing at `/data/data/com.sneezerray.sly/files/usr`, both during bootstrap extraction and on every SLY setup.
+- Exported `APT_CONFIG`, `DPKG_ADMINDIR=/data/data/com.sneezerray.sly/files/usr/var/lib/dpkg` and `DPKG_ROOT=/` alongside `PREFIX`, `HOME`, `PATH`, `LD_LIBRARY_PATH`, `TMPDIR` and `LANG` for all Java-launched processes.
+- Package-manager retries call `apt-get -c "$APT_CONFIG"` explicitly; `pkg` failures are now logged as warnings and never block Stage 2 OpenCode installation.
+- Checked `usr/bin/curl` directly with `LD_LIBRARY_PATH` and used it for the standalone OpenCode installers when apt/pkg hits an upstream binary path mismatch.
+- Rebuilt and overwritten `v0.1.0` and `v0.1.0-beta` in place; no new tag or version bump.
