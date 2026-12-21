@@ -1,8 +1,6 @@
 name: Build & Release SLY Beta
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -99,6 +97,7 @@ jobs:
       - name: Create/Update GitHub Release v0.1.0-beta
         uses: softprops/action-gh-release@v3
         with:
+          overwrite_files: true
           tag_name: v0.1.0-beta
           name: SLY v0.1.0-beta
           prerelease: true
