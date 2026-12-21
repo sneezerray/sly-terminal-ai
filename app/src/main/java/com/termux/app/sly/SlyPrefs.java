@@ -8,6 +8,7 @@ import androidx.security.crypto.MasterKey;
 
 import com.termux.shared.logger.Logger;
 
+/** Encrypted on-device storage. No keys or prompts are ever uploaded by SLY. */
 public class SlyPrefs {
     private static final String LOG_TAG = "SlyPrefs";
     private static final String PREFS = "sly_secure_prefs";
@@ -16,8 +17,9 @@ public class SlyPrefs {
     private static final String KEY_SERVER_PASSWORD = "server_password";
     private static final String KEY_LAST_MODEL = "last_model";
     private static final String KEY_OPENCODE_VERSION = "opencode_version";
+    private static final String KEY_SHOW_TERMINAL = "show_terminal";
+    private static final String KEY_WELCOME_SHOWN = "welcome_shown";
 
-    // provider keys
     public static final String PROVIDER_OPENAI = "OPENAI_API_KEY";
     public static final String PROVIDER_ANTHROPIC = "ANTHROPIC_API_KEY";
     public static final String PROVIDER_GEMINI = "GEMINI_API_KEY";
@@ -38,13 +40,9 @@ public class SlyPrefs {
             MasterKey masterKey = new MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build();
-            p = EncryptedSharedPreferences.create(
-                context,
-                PREFS,
-                masterKey,
+            p = EncryptedSharedPreferences.create(context, PREFS, masterKey,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            );
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "EncryptedSharedPreferences failed, falling back", e);
             p = context.getSharedPreferences(PREFS + "_fallback", Context.MODE_PRIVATE);
@@ -57,6 +55,12 @@ public class SlyPrefs {
 
     public boolean isSetupDone() { return prefs.getBoolean(KEY_SETUP_DONE, false); }
     public void setSetupDone(boolean v) { prefs.edit().putBoolean(KEY_SETUP_DONE, v).apply(); }
+
+    public boolean isWelcomeShown() { return prefs.getBoolean(KEY_WELCOME_SHOWN, false); }
+    public void setWelcomeShown(boolean v) { prefs.edit().putBoolean(KEY_WELCOME_SHOWN, v).apply(); }
+
+    public boolean isShowTerminal() { return prefs.getBoolean(KEY_SHOW_TERMINAL, false); }
+    public void setShowTerminal(boolean v) { prefs.edit().putBoolean(KEY_SHOW_TERMINAL, v).apply(); }
 
     public String getServerPassword() { return prefs.getString(KEY_SERVER_PASSWORD, null); }
     public void setServerPassword(String v) { prefs.edit().putString(KEY_SERVER_PASSWORD, v).apply(); }
@@ -72,7 +76,6 @@ public class SlyPrefs {
         if (value == null || value.trim().isEmpty()) prefs.edit().remove(key).apply();
         else prefs.edit().putString(key, value.trim()).apply();
     }
-
     public boolean hasApiKey(String key) {
         String v = getApiKey(key);
         return v != null && !v.trim().isEmpty();
