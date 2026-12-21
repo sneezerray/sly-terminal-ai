@@ -4,7 +4,6 @@ import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -532,10 +531,11 @@ public class SlyMainActivity extends AppCompatActivity {
         int pad = dp(24);
         content.setPadding(pad, dp(18), pad, dp(28));
         GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.rgb(24, 35, 45));
+        background.setColor(Color.argb(238, 24, 35, 45));
         background.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24), 0, 0, 0, 0});
         background.setStroke(dp(1), Color.argb(90, 255, 255, 255));
         content.setBackground(background);
+        content.setElevation(dp(8));
 
         TextView title = new TextView(this);
         title.setText("Install OpenCode manually");
@@ -560,7 +560,7 @@ public class SlyMainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         buttonParams.topMargin = dp(16);
         content.addView(hopeLink, buttonParams);
-        hopeLink.setOnClickListener(v -> openReleasePage(dialog,
+        hopeLink.setOnClickListener(v -> openReleasePage(
             "https://github.com/Hope2333/opencode-termux/releases/latest"));
 
         Button fallbackLink = sheetButton("Fallback mirror · Android ZIP / .deb");
@@ -568,7 +568,7 @@ public class SlyMainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         buttonParams.topMargin = dp(8);
         content.addView(fallbackLink, buttonParams);
-        fallbackLink.setOnClickListener(v -> openReleasePage(dialog,
+        fallbackLink.setOnClickListener(v -> openReleasePage(
             "https://github.com/guysoft/opencode-termux/releases/latest"));
 
         Button selectFile = sheetButton("Select Downloaded File");
@@ -625,10 +625,9 @@ public class SlyMainActivity extends AppCompatActivity {
         return button;
     }
 
-    private void openReleasePage(Dialog dialog, String url) {
+    private void openReleasePage(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            dialog.dismiss();
         } catch (ActivityNotFoundException e) {
             toast("No browser available to open the release page.");
         }
