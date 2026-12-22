@@ -378,7 +378,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 arguments = new String[] {
                     "--noprofile",
                     "--rcfile",
-                    TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH + "/profile"
+                    TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH + "/bash.bashrc"
                 };
             }
 

@@ -57,3 +57,12 @@ This file documents SLY modifications from upstream `termux/termux-app`.
 - Package-manager retries call `apt-get -c "$APT_CONFIG"` explicitly; `pkg` failures are now logged as warnings and never block Stage 2 OpenCode installation.
 - Checked `usr/bin/curl` directly with `LD_LIBRARY_PATH` and used it for the standalone OpenCode installers when apt/pkg hits an upstream binary path mismatch.
 - Rebuilt and overwritten `v0.1.0` and `v0.1.0-beta` in place; no new tag or version bump.
+
+## v0.1.0 — bash/dpkg bootstrap and OpenCode API fix (same version tag)
+
+- Started interactive shells with `bash --noprofile --rcfile $PREFIX/etc/bash.bashrc` and exported `LANG`, `DPKG_ROOT`, `DPKG_ADMINDIR`, `APT_CONFIG` and the full SLY environment in every `ProcessBuilder`, terminal session and bootstrap runner.
+- Rewrote hardcoded `/data/data/com.termux` paths in text scripts under `usr/bin`, `usr/etc`, `usr/libexec`, `usr/share` and `usr/var/lib/dpkg/info/*.postinst`, skipping `ELF` and other binaries; remaining postinst warnings are written to `~/.sly/setup.log` without failing bootstrap.
+- Sent `Accept: application/json` and Basic auth (`OPENCODE_SERVER_PASSWORD` / `OPENCODE_PASSWORD`) on every `127.0.0.1:4096` request, guarded `JSONObject`/`JSONArray` parsing against HTML `<!doctype` responses, and tried V2 then V1 endpoints in order.
+- Auto-started `opencode serve` on `+`/send/history/model requests with 500 ms polling up to 15 s, persisted every `sessionId`, fetched server sessions, and resumed chats from the sidebar.
+- Fixed the dynamic model catalog so server models are actually listed, pinned **Big Pickle** and **DeepSeek** under **Free & Built-in**, and added model/provider search.
+- Rebuilt and overwritten `v0.1.0` and `v0.1.0-beta` in place with `overwrite_files: true`; no new tag or version bump.

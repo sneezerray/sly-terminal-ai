@@ -249,6 +249,7 @@ public final class TermuxInstaller {
                     // Symlink targets now resolve; verify and fix $PREFIX/lib before bash runs.
                     ensureInstalledLibraryPermissions();
                     verifyPatchedBootstrapScripts();
+                    warnOnRemainingPostinstPaths();
 
                     Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 
@@ -302,7 +303,7 @@ public final class TermuxInstaller {
     private static void patchBootstrapScriptPaths() {
         int patched = 0;
         int scanned = 0;
-        String[] dirs = {"bin", "etc", "libexec", "share"};
+        String[] dirs = {"bin", "etc", "libexec", "share", "var/lib/dpkg/info"};
         for (String dir : dirs) {
             int[] counts = patchTermuxPathTree(new File(TERMUX_STAGING_PREFIX_DIR_PATH, dir));
             patched += counts[0];
@@ -391,6 +392,31 @@ public final class TermuxInstaller {
     private static boolean containsHardcodedPath(File file) {
         try { return readTextFile(file).contains(HARDCODED_TERMUX_DATA_PATH); }
         catch (Exception e) { return false; }
+    }
+
+    /** Log (but do not fail on) postinst scripts that still carry upstream dpkg paths. */
+    private static void warnOnRemainingPostinstPaths() {
+        File infoDir = new File(TERMUX_PREFIX_DIR_PATH, "var/lib/dpkg/info");
+        File[] scripts = infoDir.listFiles((dir, name) -> name.endsWith(".postinst"));
+        if (scripts == null) return;
+        for (File script : scripts) {
+            if (script.isFile() && isPatchableTextFile(script) && containsHardcodedPath(script))
+                appendBootstrapWarning("dpkg postinst still references " + HARDCODED_TERMUX_DATA_PATH + ": " + script.getName());
+        }
+    }
+
+    /** Append a non-fatal bootstrap warning to ~/.sly/setup.log. */
+    private static void appendBootstrapWarning(String message) {
+        File log = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".sly/setup.log");
+        try {
+            File parent = log.getParentFile();
+            if (parent != null && !parent.isDirectory()) parent.mkdirs();
+            try (FileOutputStream out = new FileOutputStream(log, true)) {
+                out.write(("WARN " + message + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            Logger.logWarn(LOG_TAG, "Could not write bootstrap warning to setup.log: " + e.getMessage());
+        }
     }
 
     /** Recursively chmod $PREFIX/bin, $PREFIX/libexec and $PREFIX/lib/*.so* after extraction. */

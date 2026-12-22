@@ -600,7 +600,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets:/system/bin");
         terminalEnvironment.put("LD_LIBRARY_PATH", TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
         terminalEnvironment.put("TMPDIR", TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+        terminalEnvironment.put("LANG", "en_US.UTF-8");
         terminalEnvironment.put("DPKG_ADMINDIR", prefix + "/var/lib/dpkg");
+        terminalEnvironment.put("DPKG_ROOT", "/");
         terminalEnvironment.put("APT_CONFIG", prefix + "/etc/apt/sly-apt.conf");
 
         // If the execution command was started for a plugin, only then will the stdout be set

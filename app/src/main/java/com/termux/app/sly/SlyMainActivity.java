@@ -107,6 +107,10 @@ public class SlyMainActivity extends AppCompatActivity {
     private boolean animatingOnboarding = false;
     private boolean serverCheckStarted = false;
     private boolean startupRestorePending = true;
+    private static final String[][] PINNED_FREE_MODELS = {
+        {"opencode", "big-pickle", "Big Pickle", "OpenCode Free"},
+        {"opencode", "deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", "OpenCode Free"}
+    };
     private int factIndex = 0;
     private String lastStageLabel = "";
 
@@ -431,7 +435,7 @@ public class SlyMainActivity extends AppCompatActivity {
         manager.ensureServer((msg, err) -> {
             serverCheckStarted = false;
             if (err == null) {
-                loadHistory();
+                loadHistory(false);
                 toast(getString(R.string.sly_connected));
             } else {
                 startupRestorePending = false;
@@ -477,14 +481,14 @@ public class SlyMainActivity extends AppCompatActivity {
 
     private void resumeSession(SlyPrefs.ChatSession session) {
         drawer.closeDrawers();
-        manager.ensureServer((msg, err) -> {
-            if (err != null) {
-                toast("OpenCode could not start: " + friendly(err));
+        manager.resumeSession(session.sessionId, (id, err) -> {
+            if (err != null || id == null || id.isEmpty()) {
+                toast("Could not resume chat: " + (err == null ? "Session not found." : friendly(err)));
                 return;
             }
-            currentSessionId = session.sessionId;
-            prefs.setLastActiveSessionId(session.sessionId);
-            loadSessionMessages(session.sessionId, true);
+            currentSessionId = id;
+            prefs.setLastActiveSessionId(id);
+            loadSessionMessages(id, true);
         });
     }
 
@@ -492,6 +496,10 @@ public class SlyMainActivity extends AppCompatActivity {
         manager.getSessionMessages(sessionId, (messages, err) -> {
             if (err != null) {
                 toast("Could not resume chat: " + friendly(err));
+                currentSessionId = null;
+                prefs.setLastActiveSessionId("");
+                adapter.clear();
+                updateEmptyState();
                 return;
             }
             if (!sessionId.equals(currentSessionId)) return;
@@ -516,18 +524,35 @@ public class SlyMainActivity extends AppCompatActivity {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         if (!prefs.isSetupDone()) { toast("Finish setup first."); return; }
-        if (selectedProviderId.isEmpty() || selectedModelId.isEmpty()) {
+        manager.ensureServer((msg, serverError) -> {
+            if (serverError != null) {
+                toast("OpenCode could not start: " + friendly(serverError));
+                return;
+            }
+            sendReady(text);
+        });
+    }
+
+    private void sendReady(String text) {
+        if (selectedProviderId == null || selectedProviderId.isEmpty() ||
+            selectedModelId == null || selectedModelId.isEmpty()) {
             manager.listModels((catalog, err) -> {
-                if (err != null || catalog == null) {
-                    toast("Could not load a model: " + (err == null ? "No catalog returned." : friendly(err)));
-                    return;
+                if (catalog != null) applyModelCatalog(catalog);
+                else pinBuiltInFreeModels();
+                if (selectedProviderId == null || selectedProviderId.isEmpty() ||
+                    selectedModelId == null || selectedModelId.isEmpty()) {
+                    if (!models.isEmpty()) {
+                        SlyOpenCodeManager.ModelInfo first = models.get(0);
+                        selectedProviderId = first.providerId;
+                        selectedModelId = first.modelId;
+                        selectedModel = first.id;
+                        prefs.setSelectedModel(selectedProviderId, selectedModelId);
+                    } else {
+                        toast("No OpenCode models are available. Connect a provider first.");
+                        return;
+                    }
                 }
-                applyModelCatalog(catalog);
-                if (selectedProviderId.isEmpty() || selectedModelId.isEmpty()) {
-                    toast("No OpenCode models are available. Connect a provider first.");
-                    return;
-                }
-                sendMessage();
+                sendReady(text);
             });
             return;
         }
@@ -563,21 +588,16 @@ public class SlyMainActivity extends AppCompatActivity {
         };
 
         if (currentSessionId == null || currentSessionId.isEmpty()) {
-            manager.ensureServer((msg, serverError) -> {
-                if (serverError != null) {
-                    adapter.replaceLast("assistant", "Error: " + friendly(serverError));
+            manager.createSession("New chat", (id, err) -> {
+                if (err != null || id == null || id.isEmpty()) {
+                    adapter.replaceLast("assistant", "Error: " +
+                        (err == null ? "Could not create a chat session." : friendly(err)));
                     return;
                 }
-                manager.createSession("New chat", (id, err) -> {
-                    if (err != null || id == null || id.isEmpty()) {
-                        adapter.replaceLast("assistant", "Error: " +
-                            (err == null ? "Could not create a chat session." : friendly(err)));
-                        return;
-                    }
-                    currentSessionId = id;
-                    prefs.recordSession(id, "New chat", System.currentTimeMillis());
-                    send.run();
-                });
+                currentSessionId = id;
+                prefs.recordSession(id, "New chat", System.currentTimeMillis());
+                prefs.setLastActiveSessionId(id);
+                send.run();
             });
         } else send.run();
     }
@@ -799,7 +819,7 @@ public class SlyMainActivity extends AppCompatActivity {
 
     private void updateModelLabel() {
         if (selectedModelId == null || selectedModelId.isEmpty()) {
-            modelPicker.setText("Model ▾");
+            modelPicker.setText(getString(R.string.sly_model_picker_label));
             return;
         }
         for (SlyOpenCodeManager.ModelInfo model : models) {
@@ -812,9 +832,10 @@ public class SlyMainActivity extends AppCompatActivity {
     }
 
     private void loadModelsQuietly() {
+        pinBuiltInFreeModels();
         manager.listModels((catalog, err) -> {
-            if (err != null || catalog == null) return;
-            applyModelCatalog(catalog);
+            if (catalog != null) applyModelCatalog(catalog);
+            else pinBuiltInFreeModels();
         });
     }
 
@@ -823,6 +844,7 @@ public class SlyMainActivity extends AppCompatActivity {
         models.addAll(catalog.models);
         providers.clear();
         providers.addAll(catalog.providers);
+        pinBuiltInFreeModels();
         if ((selectedModelId == null || selectedModelId.isEmpty()) && !models.isEmpty()) {
             SlyOpenCodeManager.ModelInfo first = models.get(0);
             selectedProviderId = first.providerId;
@@ -833,14 +855,39 @@ public class SlyMainActivity extends AppCompatActivity {
         updateModelLabel();
     }
 
-    private void showModelPicker() {
-        manager.listModels((catalog, err) -> {
-            if (err != null || catalog == null) {
-                toast("Could not load OpenCode models: " + (err == null ? "No catalog returned." : friendly(err)));
-                if (!models.isEmpty()) showModelCatalogSheet();
-                return;
+    private void pinBuiltInFreeModels() {
+        for (int i = PINNED_FREE_MODELS.length - 1; i >= 0; i--) {
+            String[] spec = PINNED_FREE_MODELS[i];
+            String fullId = spec[0] + "/" + spec[1];
+            SlyOpenCodeManager.ModelInfo existing = null;
+            for (SlyOpenCodeManager.ModelInfo model : models) {
+                if (fullId.equals(model.id)) { existing = model; break; }
             }
-            applyModelCatalog(catalog);
+            if (existing == null) {
+                existing = new SlyOpenCodeManager.ModelInfo();
+                existing.id = fullId;
+                existing.providerId = spec[0];
+                existing.modelId = spec[1];
+                models.add(0, existing);
+            } else {
+                models.remove(existing);
+                models.add(0, existing);
+            }
+            existing.name = spec[2];
+            existing.provider = spec[3];
+            existing.modelId = spec[1];
+            existing.providerId = spec[0];
+            existing.free = true;
+            existing.pinned = true;
+            existing.connected = true;
+        }
+    }
+
+    private void showModelPicker() {
+        pinBuiltInFreeModels();
+        manager.listModels((catalog, err) -> {
+            if (catalog != null) applyModelCatalog(catalog);
+            else pinBuiltInFreeModels();
             showModelCatalogSheet();
         });
     }
@@ -853,14 +900,14 @@ public class SlyMainActivity extends AppCompatActivity {
         root.setMinimumHeight(dp(480));
 
         TextView title = new TextView(this);
-        title.setText("Choose a model");
+        title.setText(getString(R.string.sly_model_sheet_title));
         title.setTextSize(20);
         title.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
         root.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
         EditText search = new EditText(this);
         search.setSingleLine(true);
-        search.setHint("Search models and providers");
+        search.setHint(getString(R.string.sly_model_search_hint));
         root.addView(search, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
@@ -886,15 +933,23 @@ public class SlyMainActivity extends AppCompatActivity {
         content.removeAllViews();
         int matches = 0;
 
-        addPickerSection(content, "Free & Built-in (OpenCode Models)");
+        addPickerSection(content, getString(R.string.sly_model_section_pinned));
         for (SlyOpenCodeManager.ModelInfo model : models) {
-            if (model.free && matchesModel(model, query)) {
+            if (model.pinned && matchesModel(model, query)) {
                 addModelPickerRow(content, model, true, dialog);
                 matches++;
             }
         }
 
-        addPickerSection(content, "Connected Providers (Ready to Use)");
+        addPickerSection(content, getString(R.string.sly_model_section_free));
+        for (SlyOpenCodeManager.ModelInfo model : models) {
+            if (model.free && !model.pinned && matchesModel(model, query)) {
+                addModelPickerRow(content, model, true, dialog);
+                matches++;
+            }
+        }
+
+        addPickerSection(content, getString(R.string.sly_model_section_connected));
         for (SlyOpenCodeManager.ProviderInfo provider : providers) {
             if (!provider.connected) continue;
             boolean providerMatches = query.isEmpty() || contains(provider.name, query) || contains(provider.id, query);
@@ -915,7 +970,7 @@ public class SlyMainActivity extends AppCompatActivity {
             }
         }
 
-        addPickerSection(content, "All Supported Providers (Tap to Connect)");
+        addPickerSection(content, getString(R.string.sly_model_section_all));
         for (SlyOpenCodeManager.ProviderInfo provider : providers) {
             if (provider.connected || (!query.isEmpty() &&
                 !contains(provider.name, query) && !contains(provider.id, query) && !hasMatchingModel(provider.id, query)))
@@ -925,7 +980,7 @@ public class SlyMainActivity extends AppCompatActivity {
         }
         if (matches == 0) {
             TextView empty = new TextView(this);
-            empty.setText("No matching models or providers.");
+            empty.setText(getString(R.string.sly_model_empty));
             empty.setTextColor(ContextCompat.getColor(this, R.color.sly_text_secondary));
             empty.setPadding(0, dp(12), 0, dp(12));
             content.addView(empty);
@@ -964,7 +1019,7 @@ public class SlyMainActivity extends AppCompatActivity {
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         if (showFreeBadge) {
             TextView badge = new TextView(this);
-            badge.setText("FREE");
+            badge.setText(getString(R.string.sly_model_free_badge));
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -1017,23 +1072,23 @@ public class SlyMainActivity extends AppCompatActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(16), dp(20), dp(20));
         TextView title = new TextView(this);
-        title.setText("Connect " + provider.name);
+        title.setText(getString(R.string.sly_model_connect_title, provider.name));
         title.setTextSize(19);
         title.setTextColor(ContextCompat.getColor(this, R.color.sly_text));
         root.addView(title);
         TextView detail = new TextView(this);
-        detail.setText("The key is sent only to your local OpenCode server.");
+        detail.setText(getString(R.string.sly_model_connect_detail));
         detail.setTextColor(ContextCompat.getColor(this, R.color.sly_text_secondary));
         detail.setPadding(0, dp(6), 0, dp(8));
         root.addView(detail);
         EditText keyInput = new EditText(this);
         keyInput.setSingleLine(true);
-        keyInput.setHint("Provider API key");
+        keyInput.setHint(getString(R.string.sly_model_api_key_hint));
         keyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
             android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(keyInput);
         Button connect = new Button(this);
-        connect.setText("Connect");
+        connect.setText(getString(R.string.sly_model_connect_button));
         root.addView(connect);
         connect.setOnClickListener(v -> {
             connect.setEnabled(false);
@@ -1052,17 +1107,16 @@ public class SlyMainActivity extends AppCompatActivity {
         dialog.show();
     }
 
-    private void loadHistory() {
-        manager.getSessions((list, err) -> {
-            if (err != null || list == null) return;
-            prefs.mergeServerSessions(list);
-            history.clear();
-            history.addAll(prefs.getChatSessions());
-            List<String> titles = new ArrayList<>();
-            for (SlyPrefs.ChatSession session : history)
-                titles.add(session.title == null || session.title.isEmpty() ? "Untitled chat" : session.title);
-            historyList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, titles));
+    private void loadHistory() { loadHistory(true); }
 
+    private void loadHistory(boolean ensure) {
+        Runnable fetch = () -> manager.getSessions((list, err) -> {
+            if (err != null || list == null) {
+                updateHistoryList(prefs.getChatSessions());
+                return;
+            }
+            prefs.mergeServerSessions(list);
+            updateHistoryList(prefs.getChatSessions());
             if (startupRestorePending) {
                 startupRestorePending = false;
                 String lastActiveId = prefs.getLastActiveSessionId();
@@ -1079,6 +1133,23 @@ public class SlyMainActivity extends AppCompatActivity {
                 updateEmptyState();
             }
         });
+        if (!ensure) { fetch.run(); return; }
+        manager.ensureServer((msg, err) -> {
+            if (err != null) {
+                updateHistoryList(prefs.getChatSessions());
+                return;
+            }
+            fetch.run();
+        });
+    }
+
+    private void updateHistoryList(List<SlyPrefs.ChatSession> sessions) {
+        history.clear();
+        if (sessions != null) history.addAll(sessions);
+        List<String> titles = new ArrayList<>();
+        for (SlyPrefs.ChatSession session : history)
+            titles.add(session.title == null || session.title.isEmpty() ? "Untitled chat" : session.title);
+        historyList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, titles));
     }
 
     private void detectProject() {

@@ -29,10 +29,17 @@ public class AndroidUtils {
         Pattern propertiesPattern = Pattern.compile("^\\[([^]]+)]: \\[(.+)]$");
 
         try {
-            Process process = new ProcessBuilder()
-                .command("/system/bin/getprop")
-                .redirectErrorStream(true)
-                .start();
+            ProcessBuilder pb = new ProcessBuilder().command("/system/bin/getprop").redirectErrorStream(true);
+            pb.environment().put("PREFIX", "/data/data/com.sneezerray.sly/files/usr");
+            pb.environment().put("HOME", "/data/data/com.sneezerray.sly/files/home");
+            pb.environment().put("PATH", "/data/data/com.sneezerray.sly/files/usr/bin:/data/data/com.sneezerray.sly/files/usr/bin/applets:/system/bin");
+            pb.environment().put("LD_LIBRARY_PATH", "/data/data/com.sneezerray.sly/files/usr/lib");
+            pb.environment().put("TMPDIR", "/data/data/com.sneezerray.sly/files/usr/tmp");
+            pb.environment().put("LANG", "en_US.UTF-8");
+            pb.environment().put("DPKG_ADMINDIR", "/data/data/com.sneezerray.sly/files/usr/var/lib/dpkg");
+            pb.environment().put("DPKG_ROOT", "/");
+            pb.environment().put("APT_CONFIG", "/data/data/com.sneezerray.sly/files/usr/etc/apt/sly-apt.conf");
+            Process process = pb.start();
 
             InputStream inputStream = process.getInputStream();
             BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(inputStream));

@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -157,22 +158,26 @@ public class SlyPrefs {
     }
 
     public void mergeServerSessions(List<ChatSession> remoteSessions) {
-        Map<String, ChatSession> saved = new HashMap<>();
-        for (ChatSession session : getChatSessions()) saved.put(session.sessionId, session);
+        Map<String, ChatSession> mergedById = new HashMap<>();
+        for (ChatSession local : getChatSessions()) mergedById.put(local.sessionId, local);
 
-        List<ChatSession> merged = new ArrayList<>();
-        for (ChatSession remote : remoteSessions) {
-            if (remote.sessionId == null || remote.sessionId.isEmpty()) continue;
-            ChatSession local = saved.get(remote.sessionId);
-            String title = remote.title;
-            long updatedAt = remote.updatedAt;
-            if (local != null) {
-                if (!isPlaceholderTitle(local.title)) title = local.title;
-                updatedAt = Math.max(updatedAt, local.updatedAt);
+        if (remoteSessions != null) {
+            for (ChatSession remote : remoteSessions) {
+                if (remote == null || remote.sessionId == null || remote.sessionId.isEmpty()) continue;
+                ChatSession local = mergedById.get(remote.sessionId);
+                String title = remote.title;
+                long updatedAt = remote.updatedAt;
+                if (local != null) {
+                    if (!isPlaceholderTitle(local.title)) title = local.title;
+                    updatedAt = Math.max(updatedAt, local.updatedAt);
+                }
+                mergedById.put(remote.sessionId, new ChatSession(remote.sessionId,
+                    title == null || title.isEmpty() ? "Untitled chat" : title, updatedAt));
             }
-            merged.add(new ChatSession(remote.sessionId,
-                title == null || title.isEmpty() ? "Untitled chat" : title, updatedAt));
         }
+
+        List<ChatSession> merged = new ArrayList<>(mergedById.values());
+        Collections.sort(merged, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
         saveChatSessions(merged);
     }
 

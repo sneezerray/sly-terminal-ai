@@ -79,6 +79,12 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         environment.put(ENV_PREFIX, TermuxConstants.TERMUX_PREFIX_DIR_PATH);
         environment.put(ENV_LANG, "en_US.UTF-8");
 
+        // SLY binaries have upstream Termux paths baked in. Always export the overrides so every
+        // shell runner, environment file and subprocess sees the SLY prefix instead.
+        environment.put("DPKG_ADMINDIR", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/var/lib/dpkg");
+        environment.put("DPKG_ROOT", "/");
+        environment.put("APT_CONFIG", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/sly-apt.conf");
+
         // If failsafe is not enabled, then we keep default PATH and TMPDIR so that system binaries can be used
         if (!isFailSafe) {
             environment.put(ENV_TMPDIR, TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
