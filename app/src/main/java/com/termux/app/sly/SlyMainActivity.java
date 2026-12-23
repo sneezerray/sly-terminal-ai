@@ -556,8 +556,9 @@ public class SlyMainActivity extends AppCompatActivity {
             });
             return;
         }
-        if (!attachedName.isEmpty()) { text = "[Attached: " + attachedName + "]\n" + text; attachedName = ""; }
-        final String promptText = text;
+        String sendText = text;
+        if (!attachedName.isEmpty()) { sendText = "[Attached: " + attachedName + "]\n" + sendText; attachedName = ""; }
+        final String promptText = sendText;
         input.setText("");
         input.setHint(getString(R.string.sly_message_hint));
         emptyState.setVisibility(View.GONE);
