@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -67,6 +68,11 @@ public class SlyOpenCodeManager {
         "/api/config/providers", "/api/provider", "/api/models",
         "/config/providers", "/provider"
     };
+    private static final String[] PROMPT_PATH_TEMPLATES = {
+        "/api/session/{id}/prompt",
+        "/session/{id}/message",
+        "/session/{id}/prompt_async"
+    };
 
     private final Context context;
     private final Activity activity;
@@ -76,6 +82,7 @@ public class SlyOpenCodeManager {
     private final ExecutorService exec = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
     private static volatile Process serverProcess;
+    private final Map<String, String> promptRoutes = new ConcurrentHashMap<>();
     private volatile Boolean apiV2;
 
     public interface Callback<T> { void onResult(T result, Exception error); }
@@ -961,7 +968,7 @@ public class SlyOpenCodeManager {
         } catch (Exception e) { return ""; }
     }
 
-    private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
+    private static final MediaType JSON_MEDIA = MediaType.parse("application/json");
 
     private OkHttpClient localClient() {
         return http.newBuilder().callTimeout(30, TimeUnit.SECONDS).build();
@@ -970,6 +977,7 @@ public class SlyOpenCodeManager {
     private Request localGet(String path, String accept) {
         return new Request.Builder()
             .url(BASE_URL + path)
+            .header("Content-Type", "application/json")
             .header("Accept", accept == null ? "application/json" : accept)
             .header("Authorization", Credentials.basic(SERVER_USERNAME, serverPassword()))
             .get().build();
@@ -978,6 +986,7 @@ public class SlyOpenCodeManager {
     private Request localPost(String path, JSONObject body) {
         return new Request.Builder()
             .url(BASE_URL + path)
+            .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("Authorization", Credentials.basic(SERVER_USERNAME, serverPassword()))
             .post(RequestBody.create(body.toString(), JSON_MEDIA)).build();
@@ -1012,6 +1021,13 @@ public class SlyOpenCodeManager {
         }
     }
 
+    /** V2 responses are often wrapped in {"data": ...}. */
+    private static JSONObject unwrapDataObject(JSONObject object) {
+        if (object == null) return null;
+        JSONObject data = object.optJSONObject("data");
+        return data != null ? data : object;
+    }
+
     /** Try candidates in order, skipping HTML/non-JSON object responses instead of crashing. */
     private JSONObject requestJsonObject(String... paths) throws Exception {
         Exception last = null;
@@ -1023,13 +1039,13 @@ public class SlyOpenCodeManager {
                     last = new RuntimeException("Expected JSON object from " + path);
                     continue;
                 }
-                return new JSONObject(body);
+                return unwrapDataObject(new JSONObject(body));
             } catch (Exception e) { last = e; }
         }
         throw new RuntimeException("No valid JSON object from " + Arrays.toString(paths), last);
     }
 
-    /** Try candidates in order, skipping HTML/non-JSON array responses instead of crashing. */
+    /** Try candidates in order, unwrapping V2 {"data": ...} and checking { or [ before parsing. */
     private JSONArray requestJsonArray(String... paths) throws Exception {
         Exception last = null;
         for (String path : paths) {
@@ -1037,14 +1053,32 @@ public class SlyOpenCodeManager {
                 String body = localBody(path, "application/json");
                 if (isJsonArrayBody(body)) return new JSONArray(body);
                 if (isJsonObjectBody(body)) {
-                    JSONArray data = new JSONObject(body).optJSONArray("data");
-                    if (data != null) return data;
+                    JSONObject root = new JSONObject(body);
+                    JSONObject container = root.optJSONObject("data");
+                    if (container == null) container = root;
+                    JSONArray arr = container.optJSONArray("data");
+                    if (arr == null) arr = container.optJSONArray("sessions");
+                    if (arr == null) arr = container.optJSONArray("messages");
+                    if (arr != null) return arr;
+                    if (container.has("id") || container.has("sessionID"))
+                        return new JSONArray().put(container);
                 }
                 appendLog("Ignoring non-JSON array response from " + path);
                 last = new RuntimeException("Expected JSON array from " + path);
             } catch (Exception e) { last = e; }
         }
         throw new RuntimeException("No valid JSON array from " + Arrays.toString(paths), last);
+    }
+
+    private static class RouteMismatchException extends Exception {
+        RouteMismatchException(String message) { super(message); }
+    }
+
+    private static int httpStatusCode(Exception e) {
+        String message = e == null ? null : e.getMessage();
+        if (message == null) return 0;
+        Matcher matcher = Pattern.compile("HTTP (\\d+)").matcher(message);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
     }
 
     /* ------------------------------------------------------------------ */
@@ -1264,9 +1298,7 @@ public class SlyOpenCodeManager {
                             last = new RuntimeException("OpenCode returned a non-JSON session response from " + path);
                             continue;
                         }
-                        JSONObject created = new JSONObject(responseBody);
-                        JSONObject data = created.optJSONObject("data");
-                        if (data != null) created = data;
+                        JSONObject created = unwrapDataObject(new JSONObject(responseBody));
                         String id = created.optString("id", "");
                         if (id.isEmpty()) {
                             last = new RuntimeException("OpenCode returned no session ID from " + path);
@@ -1303,11 +1335,37 @@ public class SlyOpenCodeManager {
         });
     }
 
+    private String[] promptPaths(String encodedSessionId, String cachedPath) {
+        List<String> paths = new ArrayList<>();
+        if (cachedPath != null && !cachedPath.isEmpty()) paths.add(cachedPath);
+        for (String template : PROMPT_PATH_TEMPLATES) {
+            String path = template.replace("{id}", encodedSessionId);
+            if (!paths.contains(path)) paths.add(path);
+        }
+        return paths.toArray(new String[0]);
+    }
+
+    private String parsePromptResponse(String path, String responseBody, String sid) throws Exception {
+        if (isHtmlBody(responseBody)) throw new RouteMismatchException("HTML response from " + path);
+        String answer = "";
+        if (isJsonObjectBody(responseBody)) {
+            answer = extractAssistantTextFromObject(unwrapDataObject(new JSONObject(responseBody)));
+        } else if (isJsonArrayBody(responseBody)) {
+            answer = partsToText(new JSONArray(responseBody));
+        } else if (responseBody.contains("data:")) {
+            answer = extractSseText(responseBody, sid);
+        }
+        if (answer == null || answer.trim().isEmpty() || "(No text response)".equals(answer))
+            answer = readApiEvents(sid);
+        if (answer == null || answer.trim().isEmpty() || "(No text response)".equals(answer))
+            throw new RuntimeException("OpenCode accepted the prompt at " + path + " but returned no text. Check setup.log.");
+        return answer;
+    }
+
     public void sendPrompt(String sessionId, String text, String providerId, String modelId, Callback<String> cb) {
         exec.execute(() -> {
             try {
                 ensureServerRunning();
-                boolean v2 = isApiV2();
                 String sid = (sessionId == null || sessionId.isEmpty()) ? "" : sessionId;
                 if (sid.isEmpty()) throw new RuntimeException("Start a chat session before sending a prompt.");
                 JSONObject body = new JSONObject();
@@ -1323,30 +1381,32 @@ public class SlyOpenCodeManager {
                     prefs.setSelectedModel(providerId, modelId);
                 }
                 String encoded = Uri.encode(sid);
-                String[] paths = v2
-                    ? new String[]{"/api/session/" + encoded + "/prompt",
-                                   "/session/" + encoded + "/message",
-                                   "/session/" + encoded + "/prompt_async"}
-                    : new String[]{"/session/" + encoded + "/message",
-                                   "/session/" + encoded + "/prompt_async",
-                                   "/api/session/" + encoded + "/prompt"};
-                String answer = null;
+                String[] paths = promptPaths(encoded, promptRoutes.get(sid));
                 Exception last = null;
                 for (String path : paths) {
                     try {
-                        String b = localPostBody(path, body);
-                        answer = path.contains("/api/session/") ? readApiEvents(sid) : extractAssistantText(b);
-                        if (answer == null || answer.trim().isEmpty() || "(No text response)".equals(answer))
-                            answer = readApiEvents(sid);
-                        if (answer != null && !answer.trim().isEmpty()) break;
-                    } catch (Exception e) { last = e; answer = null; }
+                        String responseBody = localPostBody(path, body);
+                        String answer = parsePromptResponse(path, responseBody, sid);
+                        promptRoutes.put(sid, path);
+                        prefs.recordFirstMessage(sid, text);
+                        prefs.setLastActiveSessionId(sid);
+                        prefs.recordSession(sid, null, System.currentTimeMillis());
+                        post(cb, answer, null);
+                        return;
+                    } catch (Exception e) {
+                        int code = httpStatusCode(e);
+                        boolean mismatch = e instanceof RouteMismatchException || code == 404 || code == 405;
+                        if (mismatch) {
+                            appendLog("Prompt route " + path + " unavailable (HTTP " + code + "); trying next route.");
+                            promptRoutes.remove(sid);
+                            last = e;
+                            continue;
+                        }
+                        appendLog("Prompt route " + path + " failed: " + e.getMessage());
+                        throw e;
+                    }
                 }
-                if (answer == null || answer.trim().isEmpty())
-                    throw last == null ? new RuntimeException("Send failed.") : last;
-                prefs.recordFirstMessage(sid, text);
-                prefs.setLastActiveSessionId(sid);
-                prefs.recordSession(sid, null, System.currentTimeMillis());
-                post(cb, answer, null);
+                throw last == null ? new RuntimeException("Send failed.") : last;
             } catch (Exception e) { post(cb, null, e); }
         });
     }
@@ -1404,10 +1464,47 @@ public class SlyOpenCodeManager {
         throw new RuntimeException("Could not detect OpenCode API version", last);
     }
 
+    private static String consumeSseDataLine(String line, String sessionId, StringBuilder latestText) throws Exception {
+        if (!line.startsWith("data:")) return null;
+        String data = line.substring(5).trim();
+        if (data.isEmpty() || "[DONE]".equals(data) || !isJsonObjectBody(data)) return null;
+        JSONObject event = new JSONObject(data);
+        JSONObject properties = event.optJSONObject("properties");
+        if (properties == null) properties = event.optJSONObject("payload");
+        if (properties == null) return null;
+        JSONObject eventPart = properties.optJSONObject("part");
+        JSONObject info = properties.optJSONObject("info");
+        String eventSession = properties.optString("sessionID",
+            eventPart == null ? "" : eventPart.optString("sessionID", ""));
+        if (eventSession.isEmpty() && info != null) eventSession = info.optString("sessionID", "");
+        if (!eventSession.isEmpty() && !sessionId.equals(eventSession)) return null;
+        if (eventPart != null && "text".equals(eventPart.optString("type"))) {
+            String value = eventPart.optString("text", "");
+            if (!value.isEmpty()) latestText.setLength(0);
+            latestText.append(value);
+        }
+        String type = event.optString("type", "");
+        if (type.equals("session.idle") || type.equals("session.status") &&
+            "idle".equals(properties.optString("status"))) {
+            if (latestText.length() > 0) return latestText.toString();
+        }
+        return null;
+    }
+
+    private String extractSseText(String body, String sessionId) throws Exception {
+        StringBuilder latestText = new StringBuilder();
+        for (String line : body.split("\\r?\\n")) {
+            String done = consumeSseDataLine(line, sessionId, latestText);
+            if (done != null) return done;
+        }
+        return latestText.toString();
+    }
+
     private String readApiEvents(String sessionId) throws Exception {
         Exception last = null;
         for (String path : new String[]{"/api/event", "/event"}) {
             Request request = new Request.Builder().url(BASE_URL + path)
+                .header("Content-Type", "application/json")
                 .header("Authorization", Credentials.basic(SERVER_USERNAME, serverPassword()))
                 .header("Accept", "application/json, text/event-stream")
                 .get().build();
@@ -1423,29 +1520,8 @@ public class SlyOpenCodeManager {
                     response.body().byteStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
-                        if (!line.startsWith("data:")) continue;
-                        String data = line.substring(5).trim();
-                        if (data.isEmpty() || "[DONE]".equals(data) || !isJsonObjectBody(data)) continue;
-                        JSONObject event = new JSONObject(data);
-                        JSONObject properties = event.optJSONObject("properties");
-                        if (properties == null) properties = event.optJSONObject("payload");
-                        if (properties == null) continue;
-                        JSONObject eventPart = properties.optJSONObject("part");
-                        JSONObject info = properties.optJSONObject("info");
-                        String eventSession = properties.optString("sessionID",
-                            eventPart == null ? "" : eventPart.optString("sessionID", ""));
-                        if (eventSession.isEmpty() && info != null) eventSession = info.optString("sessionID", "");
-                        if (!eventSession.isEmpty() && !sessionId.equals(eventSession)) continue;
-                        if (eventPart != null && "text".equals(eventPart.optString("type"))) {
-                            String value = eventPart.optString("text", "");
-                            if (!value.isEmpty()) latestText.setLength(0);
-                            latestText.append(value);
-                        }
-                        String type = event.optString("type", "");
-                        if (type.equals("session.idle") || type.equals("session.status") &&
-                            "idle".equals(properties.optString("status"))) {
-                            if (latestText.length() > 0) return latestText.toString();
-                        }
+                        String done = consumeSseDataLine(line, sessionId, latestText);
+                        if (done != null) return done;
                     }
                 }
                 if (latestText.length() > 0) return latestText.toString();
@@ -1454,24 +1530,29 @@ public class SlyOpenCodeManager {
         throw new RuntimeException("OpenCode event stream finished without a text response. Check setup.log.", last);
     }
 
-    private String extractAssistantText(String body) {
-        if (!isJsonObjectBody(body)) return "(No text response)";
-        try {
-            JSONObject json = new JSONObject(body);
-            if (json.has("parts")) return partsToText(json.getJSONArray("parts"));
-            if (json.has("messages")) {
-                JSONArray msgs = json.getJSONArray("messages");
+    private String extractAssistantTextFromObject(JSONObject json) {
+        if (json == null) return "(No text response)";
+        if (json.has("parts")) return partsToText(json.optJSONArray("parts"));
+        if (json.has("messages")) {
+            JSONArray msgs = json.optJSONArray("messages");
+            if (msgs != null) {
                 for (int i = msgs.length() - 1; i >= 0; i--) {
-                    JSONObject m = msgs.getJSONObject(i);
+                    JSONObject m = msgs.optJSONObject(i);
+                    if (m == null) continue;
                     if ("assistant".equals(m.optString("role"))) {
-                        if (m.has("parts")) return partsToText(m.getJSONArray("parts"));
+                        if (m.has("parts")) return partsToText(m.optJSONArray("parts"));
                         return m.optString("text", m.toString());
                     }
                 }
             }
-            return json.optString("text", "(No text response)");
-        } catch (Exception e) { return "(No text response)"; }
+        }
+        Object content = json.opt("content");
+        if (content instanceof String) return (String) content;
+        if (content instanceof JSONArray) return partsToText((JSONArray) content);
+        return json.optString("text", "(No text response)");
     }
+
+
 
     private String partsToText(JSONArray parts) {
         StringBuilder sb = new StringBuilder();
